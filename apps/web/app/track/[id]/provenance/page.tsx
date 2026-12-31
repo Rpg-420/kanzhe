@@ -13,9 +13,9 @@ export default function ProvenancePage(){
  const { num } = useLocale();
  const params = useParams<{id:string}>(); const id = params?.id;
  const { data, status, error, retry } = useResource<P>(id ? `/tracks/${encodeURIComponent(id)}/provenance` : null);
- if(!data) return <main id="main" className="jm-page"><Link href={`/track/${id}`} className="jm-ctl">بازگشت به آهنگ</Link><ResourceMessage status={status} error={error} retry={retry} /></main>;
+ if(!data) return <div id="main" className="jm-page"><Link href={`/track/${id}`} className="jm-ctl">بازگشت به آهنگ</Link><ResourceMessage status={status} error={error} retry={retry} /></div>;
  const p=data;
- return (<main id="main" className="jm-page">
+ return (<div id="main" className="jm-page">
   <div className="jm-page-actions" style={{justifyContent:'space-between'}}><h1 className="jm-page-title">شفافیت منبع</h1><Link href={`/track/${id}`} className="jm-ctl">بازگشت به آهنگ</Link></div>
   <p style={{color:'var(--muted)'}}>{p.track.title}، {p.track.artist}{p.track.album ? ` · ${p.track.album}` : ''}</p>
   <section style={card}><h2 style={{marginTop:0}}>منبع</h2>
@@ -38,5 +38,5 @@ export default function ProvenancePage(){
    <div style={row}><span style={muted}>لیریکس همگام</span><span>{p.archive.lyrics.synced ? `${num(p.archive.lyrics.characters)} کاراکتر` : 'ندارد'}</span></div>
    <div style={row}><span style={muted}>متادیتا</span><span>سال {p.metadata.releaseYear ? num(p.metadata.releaseYear) : 'نامشخص'} · ژانر {p.metadata.genre || 'نامشخص'} · ISRC {p.metadata.isrc || 'نامشخص'}</span></div></section>
   <section style={{...card, color:'var(--muted)', fontSize:13}}><strong>سیاست:</strong> {p.integrity.note}</section>
- </main>);
+ </div>);
 }

@@ -57,7 +57,7 @@ export default function FeedPage() {
 
   if (!authReady) {
     return (
-      <main id="main" style={wrap}>
+      <div id="main" style={wrap}>
         <header className="jm-page-head">
           <h1 className="jm-page-title">{tr('feedTitle')}</h1>
           <span className="jm-page-actions">
@@ -69,13 +69,13 @@ export default function FeedPage() {
           <div className="jm-skeleton" style={{ height: 84 }} />
           <div className="jm-skeleton" style={{ height: 84 }} />
         </div>
-      </main>
+      </div>
     );
   }
 
   if (!token) {
     return (
-      <main id="main" style={wrap}>
+      <div id="main" style={wrap}>
         <header className="jm-page-head">
           <h1 className="jm-page-title">{tr('feedTitle')}</h1>
           <span className="jm-page-actions">
@@ -87,12 +87,12 @@ export default function FeedPage() {
           <strong>{tr('feedNeedsLogin')}</strong>
           <p>{tr('feedLoginHint')}</p>
         </div>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main id="main" style={wrap}>
+    <div id="main" style={wrap}>
       <header className="jm-page-head">
         <div>
           <h1 className="jm-page-title">{tr('feedTitle')}</h1>
@@ -169,7 +169,7 @@ export default function FeedPage() {
       {status !== 'ok' && status !== 'loading' && status !== 'idle' && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}
-    </main>
+    </div>
   );
 }
 

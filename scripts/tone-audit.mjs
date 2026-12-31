@@ -10,6 +10,7 @@
  * preserving the author's voice apply to any fix.
  */
 import fs from 'node:fs';
+import { containsTonePhrase, normalizeToneText } from './tone-matcher.mjs';
 
 const CATALOG = 'packages/core/src/messages.ts';
 const source = fs.readFileSync(CATALOG, 'utf8');
@@ -28,20 +29,12 @@ const PATTERNS = [
   'آمادهای آینده را تجربه', 'با ما همراه شوید',
 ];
 
-// ZWNJ / Arabic yeh / Arabic keh variants must not hide a cliché.
-const normalize = (value) => value
-  .replace(/[\u200c\u200d]/g, '')
-  .replace(/[يى]/g, 'ی')
-  .replace(/ك/g, 'ک')
-  .replace(/[آ]/g, 'ا')
-  .replace(/\s+/g, ' ');
-
 const lines = source.split('\n');
 const hits = [];
 for (let i = 0; i < lines.length; i += 1) {
-  const line = normalize(lines[i]);
+  const line = normalizeToneText(lines[i]);
   for (const phrase of PATTERNS) {
-    if (line.includes(normalize(phrase))) {
+    if (containsTonePhrase(line, normalizeToneText(phrase))) {
       hits.push({ line: i + 1, phrase, excerpt: lines[i].trim().slice(0, 100) });
       break;
     }

@@ -21,13 +21,13 @@ export default function RailsPage() {
   const a = useResource<Rail>('/rails/on-this-day');
   const b = useResource<Rail>('/rails/forgotten-gems');
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">ریل‌های کشف</h1>
         <Link href="/" className="jm-ctl">بازگشت به پلیر</Link>
       </div>
       <List title="یک سال پیش امروز" rail={a.data} status={a.status} error={a.error} retry={a.retry} />
       <List title="جواهرات فراموش‌شده" rail={b.data} status={b.status} error={b.error} retry={b.retry} />
-    </main>
+    </div>
   );
 }

@@ -37,6 +37,7 @@ test('the home page hydrates and the login form is handled by React', async ({ p
     .toBe(true);
 
   // 2) A real handler runs: the theme picker writes data-theme.
+  await page.getByRole('button', { name: 'ظاهر و رنگ' }).click();
   await page.getByRole('button', { name: 'OLED' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'oled');
 
@@ -45,11 +46,13 @@ test('the home page hydrates and the login form is handled by React', async ({ p
   //    The dialog is opened from the header's account button, exactly as a
   //    visitor would; it is not on the page until then.
   await openAuth(page);
-  const loginForm = page.locator('#auth-heading').locator('xpath=ancestor::section').locator('form').first();
-  await loginForm.locator('input[name=email]').fill('hydration@example.test');
-  await loginForm.locator('input[name=password]').fill('do-not-leak-me');
-  await loginForm.locator('button[type=submit], button').first().click();
-  await page.waitForTimeout(1500);
+  const loginForm = page.locator('#authModal');
+  await loginForm.locator('#authContactInput').fill('hydration@example.test');
+  await loginForm.locator('#authPwInput').fill('do-not-leak-me');
+  await page.route('**/api/v1/auth/login', (route) => route.fulfill({ status: 401, json: { error: 'fixture rejected' } }));
+  const posted = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/v1/auth/login'));
+  await loginForm.locator('button[type=submit].auth-submit').click();
+  await posted;
   expect(page.url(), 'the password reached the URL: the form submitted natively').not.toContain('do-not-leak-me');
 
   expect(problems, `browser reported:\n${problems.join('\n')}`).toEqual([]);

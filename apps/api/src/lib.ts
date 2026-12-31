@@ -295,6 +295,19 @@ export async function probeStream(url: string): Promise<boolean> {
  * CSV cell: RFC-4180 quoting plus the spreadsheet formula-injection guard
  * (a cell starting with = + - @ or a control tab/CR is prefixed with a quote).
  */
+/** Ceiling for list `offset` values: deep OFFSET scans on a big catalogue are
+ *  the slowest way to page and nothing in the product needs more than this. */
+export const MAX_PAGE_OFFSET = 10_000;
+
+/** Normalise a query `offset` (string or number) to a safe page skip in
+ *  [0, MAX_PAGE_OFFSET]. Non-numeric, negative and past-the-cap values clamp
+ *  instead of reaching Prisma as NaN or an enormous OFFSET. */
+export function pageOffset(value: unknown): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return Math.min(Math.floor(parsed), MAX_PAGE_OFFSET);
+}
+
 export function csvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
   const safe = /^\s*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;

@@ -20,12 +20,9 @@ test('home renders and the command palette navigates', async ({ page }) => {
   // server compile /room (~6 s measured) and the suite runs in parallel workers.
   test.slow();
   await page.goto('/');
-  // The shell renders the brand h1 on desktop and the studio tagline h1 on
-  // narrow viewports, so match either rather than one exact string.
-  await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/کانژه|Kanzhe|جامیو موزیک|Radio Kanzhe|پلیر موزیک|Music player|موسیقی واقعی|Real music|استودیو و پخش زنده/);
-  // No 'networkidle': the shell keeps polling the API, so the network never
-  // goes quiet. What this test needs is the palette's keyboard listener, which
-  // only exists after hydration, so wait for a hydrated-only control instead.
+  // Wait for the hydrated shell controls rather than relying on a home hero heading.
+  const searchBox = page.getByRole('searchbox', { name: 'جست‌وجو' });
+  await expect(searchBox).toBeVisible();
   await expect(page.getByRole('button', { name: accountButtonName }).first()).toBeVisible();
 
   await page.keyboard.press('Control+k');
@@ -42,51 +39,21 @@ test('home renders and the command palette navigates', async ({ page }) => {
   await expect(page).toHaveURL(/\/room$/, { timeout: 60_000 });
 });
 
-test('search box offers live suggestions and plays one', async ({ page }) => {
-  await page.route(/\/api\/v1\/tracks\?/, async (route) => {
+test('home search returns a result and selects it in the player', async ({ page }) => {
+  const track = { id: 'e2e-track', slug: 'e2e-track', title: 'آهنگ آزمایشی', artistName: 'هنرمند آزمایشی',
+    streamUrl: '/api/v1/stream/e2e-track', duration: 185, qualityBitrate: 320, source: 'LOCAL' };
+  await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.get('q')) {
-      await route.fulfill({
-        headers: { 'access-control-allow-origin': '*' },
-        json: {
-          tracks: [
-            {
-              id: 'e2e-track',
-              slug: 'e2e-track',
-              title: 'آهنگ آزمایشی',
-              artistName: 'هنرمند آزمایشی',
-              albumTitle: null,
-              coverUrl: null,
-              streamUrl: 'http://localhost:4001/api/v1/stream/e2e-track',
-              duration: 185,
-              qualityBitrate: 320,
-              source: 'LOCAL',
-              sourceId: null,
-              isFeatured: false,
-              artistId: null,
-            },
-          ],
-        },
-      });
-      return;
-    }
-    await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { tracks: [] } });
+    const hit = url.pathname === '/api/v1/tracks' && url.searchParams.get('q') === 'آزمایشی';
+    await route.fulfill({ json: { tracks: hit ? [track] : [], artists: [], playlists: [] } });
   });
-
   await page.goto('/');
-  // The shell keeps polling the API, so 'networkidle' never settles; the search
-  // box assertion below waits for hydration on its own.
-  const search = page.getByRole('combobox', { name: /جست‌وجو|Search/ }).first();
-  await search.fill('آزمایشی');
-
-  const option = page.getByRole('option', { name: /آهنگ آزمایشی/ });
-  await expect(option).toBeVisible();
-  await option.click();
-
-  // The menu closes and the home now-playing bar takes the track.
-  await expect(option).toBeHidden();
-  const nowPlaying = page.getByRole('region', { name: /در حال پخش|Now playing/ });
-  await expect(nowPlaying.getByText('آهنگ آزمایشی')).toBeVisible();
+  await expect(page.locator('#viewRoot h1')).toBeVisible();
+  await page.getByRole('searchbox', { name: 'جست‌وجو' }).fill('آزمایشی');
+  const play = page.getByRole('button', { name: `پخش ${track.title}`, exact: true });
+  await expect(play).toBeVisible();
+  await play.click();
+  await expect(page.locator('footer.player')).toContainText(track.title);
 });
 
 test('playlist page renders a public playlist from the API', async ({ page }) => {

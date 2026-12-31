@@ -38,7 +38,8 @@ test('failed job creation retains typed input', async ({ page }) => {
   const input = page.locator('input[name="name"]');
   await expect(input).toBeVisible();
   await input.fill('preserve this draft');
+  await page.locator('input[name="key"]').fill('fixture-source');
   await page.locator('form').filter({ has: input }).getByRole('button').click();
-  await expect(page.getByText('fixture rejected', { exact: true })).toBeVisible();
+  await expect(page.locator('.adm-toast[role="alert"]')).toContainText('fixture rejected');
   await expect(input).toHaveValue('preserve this draft');
 });

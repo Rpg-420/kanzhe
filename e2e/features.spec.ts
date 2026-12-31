@@ -31,9 +31,10 @@ test('a zero-hit search offers the server spelling correction', async ({ page })
     await route.continue();
   });
   await page.goto('/');
-  // Search lives in the command palette; the header button advertises Ctrl+K.
-  await page.getByRole('button', { name: /جست‌وجو \(Ctrl\+K\)|Search \(Ctrl\+K\)/ }).first().click();
+  // Confirm hydration before dispatching the keyboard-only shortcut.
+  await expect(page.getByRole('searchbox', { name: 'جست‌وجو' })).toBeVisible();
   const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
+  await page.keyboard.press('Control+k');
   await expect(dialog).toBeVisible();
   await dialog.getByRole('combobox').fill('همایون شجر یان');
   await expect(dialog.getByRole('option', { name: /همایون شجریان/ })).toBeVisible();
@@ -89,9 +90,10 @@ test('an authenticated profile renders the account and active family profile', a
     });
   });
 
-  await page.goto('/profile');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/پروفایل: کاربر آزمایشی|Profile: کاربر آزمایشی/);
-  const active = page.getByRole('button', { name: /پروفایل آزمایشی — این پروفایل را فعال کن/ });
+  await page.goto('/profile?tab=account');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('کتابخانه من');
+  await expect(page.getByText('کاربر آزمایشی').first()).toBeVisible();
+  const active = page.getByRole('button', { name: /پروفایل آزمایشی/ }).first();
   await expect(active).toBeVisible();
   await expect(active).toHaveAttribute('aria-pressed', 'true');
   expect(profileAuthorization).toBe('Bearer e2e-profile-token');

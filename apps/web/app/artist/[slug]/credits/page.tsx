@@ -9,10 +9,10 @@ export default function ArtistCreditsPage() {
   const params = useParams<{ slug: string }>();
   const slug = params?.slug;
   const { data, status, error, retry } = useResource<Res>(slug ? `/artists/${encodeURIComponent(slug)}/credits` : null);
-  if (!data) return <main id="main" className="jm-page"><Link href={`/artist/${slug}`} className="jm-ctl">بازگشت به هنرمند</Link><ResourceMessage status={status} error={error} retry={retry} /></main>;
+  if (!data) return <div id="main" className="jm-page"><Link href={`/artist/${slug}`} className="jm-ctl">بازگشت به هنرمند</Link><ResourceMessage status={status} error={error} retry={retry} /></div>;
   const entries = Object.entries(data.credits);
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">اعتبارهای {data.artist.name}</h1>
         <Link href={`/artist/${data.artist.slug}`} className="jm-ctl">بازگشت به هنرمند</Link>
@@ -25,6 +25,6 @@ export default function ArtistCreditsPage() {
           ))}</ul>
         </section>
       ))}
-    </main>
+    </div>
   );
 }

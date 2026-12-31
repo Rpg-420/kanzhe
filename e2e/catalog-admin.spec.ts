@@ -88,7 +88,7 @@ test('/admin/comments and /admin/rooms render for superadmin', async ({ page }) 
     const url = new URL(route.request().url());
     const map: Record<string, unknown> = {
       '/api/v1/auth/me': { user: { id: 'admin-1', displayName: 'مدیر', email: 'admin@example.test', role: 'superadmin', totpEnabled: true } },
-      '/api/v1/admin/acl': { mine: { config: ['read', 'write'], tracks: ['read', 'write'], audit: ['read'], users: ['read'] } },
+      '/api/v1/admin/acl': { mine: { config: ['read', 'write'], tracks: ['read', 'write'], audit: ['read'], users: ['read'], moderation: ['read', 'write'] } },
       '/api/v1/admin/comments': {
         comments: [{ id: 'c1', body: 'عالی بود', createdAt: new Date().toISOString(), user: { id: 'u1', displayName: 'شنونده' }, track: { id: 't1', title: 'شب آفتابی', artistName: 'شجریان' } }],
         total: 1,

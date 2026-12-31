@@ -22,7 +22,7 @@ export function RouteErrorView({ error, reset }: {
   useEffect(() => { console.error(error); }, [error]);
 
   return (
-    <main id="main" style={wrap}>
+    <div id="main" style={wrap}>
       <h1 style={title}>{t('errorPageTitle')}</h1>
       <p style={{ color: 'var(--muted)', marginTop: 0 }}>{t('errorPageBody')}</p>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -30,7 +30,7 @@ export function RouteErrorView({ error, reset }: {
         <Link href="/" style={ghost}>{t('backToPlayer')}</Link>
       </div>
       {error.digest && <p style={{ color: 'var(--muted)', fontSize: 11, marginTop: 12 }} dir="ltr">{error.digest}</p>}
-    </main>
+    </div>
   );
 }
 

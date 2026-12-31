@@ -76,7 +76,7 @@ export default function AppsPage() {
   const v7a = rel?.apkUrl32 || 'https://kanzhe.ir/downloads/kanzhe-mobile-v7a.apk';
 
   return (
-    <main id="main" style={{ maxWidth: 860, margin: '0 auto', padding: '32px 20px 72px' }}>
+    <div id="main" style={{ maxWidth: 860, margin: '0 auto', padding: '32px 20px 72px' }}>
       <h1 style={{ fontSize: 26, marginBottom: 6 }}>اپلیکیشن‌های کانژه</h1>
       <p style={{ color: 'var(--muted)', marginTop: 0 }}>
         هر کلاینتی که برای کانژه می‌سازیم اینجا جمع می‌شود: اندروید، وب‌اپ (PWA)، iOS و ربات‌ها.
@@ -129,6 +129,6 @@ export default function AppsPage() {
         <h2 style={h2}>🖥 دسکتاپ</h2>
         <p style={{ ...p, color: 'var(--muted)' }}>کلاینت دسکتاپ به‌زودی — تا آن زمان از نسخه‌ی وب استفاده کن.</p>
       </section>
-    </main>
+    </div>
   );
 }

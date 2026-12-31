@@ -70,7 +70,7 @@ export default function ArchivePage() {
   const facets = data?.facets;
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <header className="jm-page-head">
         <div>
           <h1 className="jm-page-title">{tr('navArchiveMusic')}</h1>
@@ -266,7 +266,7 @@ export default function ArchivePage() {
           )}
         </section>
       )}
-    </main>
+    </div>
   );
 }
 

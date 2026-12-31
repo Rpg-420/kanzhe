@@ -396,7 +396,7 @@ export default function KaraokePage() {
   const canStart = (recStatus === 'idle' || recStatus === 'ready') && !!selectedId;
 
     return (
-      <main id="main" style={wrap} className="jm-karaoke-page">
+      <div id="main" style={wrap} className="jm-karaoke-page">
       <header style={headerRow} className="jm-karaoke-focus-ring">
         <div>
           <h1 style={{ fontSize: 26, margin: 0 }}>{tr('navKaraoke')}</h1>
@@ -591,7 +591,7 @@ export default function KaraokePage() {
           onDelete={(take) => void deleteTake(take)}
         />
       )}
-    </main>
+    </div>
   );
 }
 

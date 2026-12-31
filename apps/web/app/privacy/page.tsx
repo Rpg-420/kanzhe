@@ -22,7 +22,7 @@ export default function PrivacyPage() {
       ];
 
   return (
-    <main id="main" className="jm-page" style={{ maxWidth: 760, margin: '32px auto 110px', padding: '0 20px' }}>
+    <div id="main" className="jm-page" style={{ maxWidth: 760, margin: '32px auto 110px', padding: '0 20px' }}>
       <article style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 16, padding: 24, lineHeight: 1.9 }}>
         <Link href="/" style={{ color: 'var(--accent-text)' }}>{english ? 'Kanzhe Radio' : 'رادیو کانژه'}</Link>
         <h1 style={{ marginBlock: 16, fontSize: 28 }}>{title}</h1>
@@ -33,6 +33,6 @@ export default function PrivacyPage() {
           </section>
         ))}
       </article>
-    </main>
+    </div>
   );
 }

@@ -49,37 +49,37 @@ export default function VerifyEmailPage() {
   }, []);
 
   return (
-    <main id="main" dir="rtl" style={{ maxWidth: 560, margin: '64px auto', padding: '0 20px' }}>
+    <div id="main" dir="rtl" style={{ maxWidth: 560, margin: '64px auto', padding: '0 20px' }}>
       <div
         style={{
-          background: 'var(--card, #fffdf8)',
-          border: '1px solid var(--border, #e3dccd)',
+          background: 'var(--card)',
+          border: '1px solid var(--border)',
           borderRadius: 12,
           padding: '28px 24px',
         }}
       >
-        <div style={{ fontSize: 12, letterSpacing: '.14em', color: 'var(--accent, #8a3b2e)', fontWeight: 700, marginBottom: 8 }}>
+        <div style={{ fontSize: 12, letterSpacing: '.14em', color: 'var(--accent)', fontWeight: 700, marginBottom: 8 }}>
           کانژه
         </div>
         <h1 style={{ fontSize: 20, margin: '0 0 12px' }}>تایید ایمیل</h1>
-        {state === 'working' && <p style={{ margin: 0, color: 'var(--muted, #6f6a60)' }}>در حال بررسی لینک…</p>}
+        {state === 'working' && <p style={{ margin: 0, color: 'var(--muted)' }}>در حال بررسی لینک…</p>}
         {state === 'done' && (
           <>
-            <p style={{ margin: '0 0 14px', color: 'var(--fg, #1e1b16)' }}>ایمیل شما با موفقیت تایید شد. ممنون!</p>
-            <a href="/" style={{ color: 'var(--accent, #8a3b2e)' }}>
+            <p style={{ margin: '0 0 14px', color: 'var(--fg)' }}>ایمیل شما با موفقیت تایید شد. ممنون!</p>
+            <a href="/" style={{ color: 'var(--accent)' }}>
               بازگشت به کانژه
             </a>
           </>
         )}
         {state === 'failed' && (
           <>
-            <p style={{ margin: '0 0 14px', color: 'var(--danger-fg, #9b2c1c)' }}>{message}</p>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--muted, #6f6a60)' }}>
+            <p style={{ margin: '0 0 14px', color: 'var(--danger-fg)' }}>{message}</p>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
               لینک تایید ۲۴ ساعت اعتبار دارد و فقط یک بار قابل استفاده است. می‌توانید از صفحه‌ی حساب، لینک تازه بگیرید.
             </p>
           </>
         )}
       </div>
-    </main>
+    </div>
   );
 }

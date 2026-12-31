@@ -154,7 +154,7 @@ export default function PodcastOfflinePage() {
   };
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <header className="jm-page-head">
         <div>
           <h1 className="jm-page-title">{s.title}</h1>
@@ -235,7 +235,7 @@ export default function PodcastOfflinePage() {
         </ul>
       )}
       {!loading && !msg && pins.length === 0 && <p style={muted}>{tr('noResults')}</p>}
-    </main>
+    </div>
   );
 }
 

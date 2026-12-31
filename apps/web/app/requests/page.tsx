@@ -34,7 +34,7 @@ export default function RequestsPage() {
     if (out.ok && out.data?.request) setReq(out.data.request);
   }
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">درخواست آهنگ</h1>
         <Link href="/" className="jm-ctl">بازگشت به پلیر</Link>
@@ -58,6 +58,6 @@ export default function RequestsPage() {
           </div>
         </section>
       )}
-    </main>
+    </div>
   );
 }

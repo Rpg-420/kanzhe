@@ -46,7 +46,7 @@ export default function OfflineLibraryPage() {
   }
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">کتابخانهٔ آفلاین</h1>
         <Link href="/" className="jm-ctl">بازگشت به پلیر</Link>
@@ -75,6 +75,6 @@ export default function OfflineLibraryPage() {
           </ul>
         )}
       </section>
-    </main>
+    </div>
   );
 }

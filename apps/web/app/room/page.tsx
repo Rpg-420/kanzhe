@@ -416,27 +416,27 @@ export default function RoomPage() {
 
   if (!tokenReady) {
     return (
-      <main id="main" style={wrap}>
+      <div id="main" style={wrap}>
         {header}
         <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
           <div className="jm-skeleton" style={{ height: 96, borderRadius: 14 }} />
           <div className="jm-skeleton" style={{ height: 52 }} />
         </div>
-      </main>
+      </div>
     );
   }
 
   if (!token) {
     return (
-      <main id="main" style={wrap}>
+      <div id="main" style={wrap}>
         {header}
         <p style={{ color: 'var(--muted)' }}>{tr('roomNeedsLogin')}</p>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main id="main" style={wrap}>
+    <div id="main" style={wrap}>
       {header}
       {msg && <p style={msgStyle} role="alert">{msg}</p>}
       {wsError && <p style={msgStyle} role="alert" dir="auto">{wsError}</p>}
@@ -716,7 +716,7 @@ export default function RoomPage() {
           )}
         </>
       )}
-    </main>
+    </div>
   );
 }
 

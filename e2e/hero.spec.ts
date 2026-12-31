@@ -36,10 +36,12 @@ test('the player audio element survives client-side navigation', async ({ page }
   await expect(before).toHaveCount(1);
   await before.evaluate((el) => { (el as HTMLAudioElement & { __e2e?: string }).__e2e = 'kept'; });
 
-  // Navigate client-side through a stable target: the sidebar link. Driving the
-  // command palette here raced its suggestion list (the option under the click
-  // could be replaced mid-flight); smoke.spec.ts covers the palette itself.
-  await page.getByRole('link', { name: 'اتاق گوش‌دادن' }).first().click();
+  // Navigate through the current command palette rather than a retired sidebar link.
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
+  await expect(palette).toBeVisible();
+  await palette.getByRole('combobox').fill('/room');
+  await palette.getByRole('option', { name: /اتاق گوش‌دادن|Listening room/ }).click();
   // The dev server compiles /room on first hit; under parallel workers that can
   // take longer than the default 5s.
   // The dev server compiles /room on first hit (~6 s measured on this machine)

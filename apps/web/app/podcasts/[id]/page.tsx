@@ -107,7 +107,7 @@ export default function PodcastShowPage() {
   const playable = (episode: Episode): boolean => Boolean(episode.trackId || episode.streamUrl);
 
   return (
-    <main id="main" style={wrap}>
+    <div id="main" style={wrap}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
         <Link href="/podcasts" style={{ color: 'var(--accent)' }}>
           {t('navPodcasts')}
@@ -204,6 +204,6 @@ export default function PodcastShowPage() {
           <p>{t('podEmptyHint')}</p>
         </div>
       )}
-    </main>
+    </div>
   );
 }

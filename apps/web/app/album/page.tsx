@@ -119,7 +119,7 @@ function AlbumDetailContent() {
   };
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
         <div style={{ display: 'flex', gap: 8 }}>
           <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
@@ -282,7 +282,7 @@ function AlbumDetailContent() {
           </section>
         </>
       )}
-    </main>
+    </div>
   );
 }
 
@@ -290,12 +290,12 @@ export default function AlbumDetailPage() {
   return (
     <Suspense
       fallback={(
-        <main id="main" className="jm-page">
+        <div id="main" className="jm-page">
           <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite">
             <div className="jm-skeleton" style={{ height: 120, borderRadius: 14 }} />
             <div className="jm-skeleton" style={{ height: 52 }} />
           </div>
-        </main>
+        </div>
       )}
     >
       <AlbumDetailContent />

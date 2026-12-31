@@ -13,15 +13,25 @@
  * supplied by the operator, never invented by this module.
  */
 import type { FastifyInstance } from 'fastify';
+import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { requirePermission } from './acl';
 import { safeFetch, ResponseTooLargeError } from './lib/safe-fetch';
 import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
 import { auditFromReq } from './audit';
+import { pageOffset } from './lib';
 
 /** The permission module that gates the whole podcast admin surface. */
 export const PODCAST_MODULE = 'ingest' as const;
 export const DEFAULT_PODCAST_SOURCE = 'ITUNES';
+
+/** A podcast episode must have an attached Track or a successful media probe. */
+const PLAYABLE_SHOW_WHERE = {
+  episodes: { some: { OR: [
+    { trackId: { not: null }, track: { hiddenFromPublic: false } },
+    { streamUrl: { not: null }, NOT: { streamUrl: '' }, streamCheckedAt: { not: null } },
+  ] } },
+} satisfies Prisma.PodcastShowWhereInput;
 
 /* ── pure input validation ──────────────────────────────────────────────── */
 
@@ -317,16 +327,16 @@ export function publicShow(row: {
 /**
  * Shows for the listener catalogue.
  *
- * `onlyPlayable` hides a show whose every episode failed its stream probe — the
- * importer creates the show row first, so two shows sat at the top of the app
- * reading "۰ اپیزود" with nothing behind them. The admin list passes `false` and
- * still sees them.
+ * `onlyPlayable` hides a show whose episodes have no attached Track and have
+ * never passed their own stream probe. A raw URL is operator metadata, not
+ * proof that a listener can play it. The admin list passes `false` and still
+ * sees all shows for repair.
  */
 async function listShows(onlyPlayable = true, take = 200, skip = 0, includeExternalId = false) {
   const rows = await prisma.podcastShow.findMany({
-    ...(onlyPlayable ? { where: { episodes: { some: {} } } } : {}),
-    include: { _count: { select: { episodes: true } } },
-    orderBy: { createdAt: 'desc' },
+    ...(onlyPlayable ? { where: PLAYABLE_SHOW_WHERE } : {}),
+    include: { _count: { select: { episodes: onlyPlayable ? { where: PLAYABLE_SHOW_WHERE.episodes.some } : true } } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     take,
     skip,
   });
@@ -481,11 +491,11 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
     // The list used to stop silently at 200 with no paging: a catalogue with 300
     // shows hid 100 of them and no client could tell.
     const { limit, offset } = (req.query ?? {}) as { limit?: string | number; offset?: string | number };
-    const take = Math.min(Math.max(Number(limit) || 100, 1), 200);
-    const skip = Math.max(Number(offset) || 0, 0);
+    const take = Math.min(Math.max(Math.trunc(Number(limit)) || 100, 1), 200);
+    const skip = pageOffset(offset);
     const [shows, total] = await Promise.all([
       listShows(true, take, skip),
-      prisma.podcastShow.count({ where: { episodes: { some: {} } } }),
+      prisma.podcastShow.count({ where: PLAYABLE_SHOW_WHERE }),
     ]);
     return { shows, total, limit: take, offset: skip };
   });
@@ -495,7 +505,7 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
     const show = await prisma.podcastShow.findUnique({ where: { id } });
     if (!show) return reply.code(404).send({ error: 'پادکست یافت نشد.' });
     const rows = await prisma.podcastEpisode.findMany({
-      where: { showId: id },
+      where: { showId: id, ...PLAYABLE_SHOW_WHERE.episodes.some },
       include: { track: { select: { id: true, hiddenFromPublic: true } } },
     });
     // The upstream media URL is an implementation detail: handing it out lets a
@@ -511,7 +521,9 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
       duration: row.duration,
       coverUrl: row.coverUrl,
       playable: Boolean((row.track && !row.track.hiddenFromPublic) || (row.streamUrl && row.streamCheckedAt)),
-      streamPath: row.streamUrl ? `/api/v1/podcasts/${encodeURIComponent(id)}/episodes/${encodeURIComponent(row.id)}/stream` : null,
+      streamPath: row.track && !row.track.hiddenFromPublic
+        ? `/api/v1/stream/${encodeURIComponent(row.track.id)}`
+        : row.streamUrl && row.streamCheckedAt ? `/api/v1/podcasts/${encodeURIComponent(id)}/episodes/${encodeURIComponent(row.id)}/stream` : null,
     }));
     return { show: publicShow({ ...show, episodeCount: rows.length }), episodes };
   });

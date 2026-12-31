@@ -169,7 +169,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   };
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
         <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -379,7 +379,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
       {status !== 'ok' && status !== 'loading' && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}
-    </main>
+    </div>
   );
 }
 

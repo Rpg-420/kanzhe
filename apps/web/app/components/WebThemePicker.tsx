@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { kanzhePalettes, legacyPaletteMap } from '@kanzhe/design-tokens';
 import { useLocale } from '../i18n';
 
 export type WebThemeMode = 'dark' | 'oled' | 'light';
@@ -14,23 +15,16 @@ const MODES: Array<{ id: WebThemeMode; fa: string; en: string }> = [
 
 /** The six matte palettes of the Kanzhe shell. */
 const PALETTES: Array<{ id: WebPaletteId; color: string; fa: string; en: string }> = [
-  { id: 'crimson', color: '#d93c4c', fa: 'زرشکی', en: 'Crimson' },
-  { id: 'amber', color: '#c98a32', fa: 'کهربایی', en: 'Amber' },
-  { id: 'forest', color: '#2fa366', fa: 'سبز جنگلی', en: 'Forest' },
-  { id: 'cobalt', color: '#4a7ab8', fa: 'آبی کبالت', en: 'Cobalt' },
-  { id: 'plum', color: '#9a5b7f', fa: 'بادمجانی', en: 'Plum' },
-  { id: 'sand', color: '#b38867', fa: 'شنی', en: 'Sand' },
+  { id: 'crimson', color: kanzhePalettes.crimson.accent, fa: 'زرشکی', en: 'Crimson' },
+  { id: 'amber', color: kanzhePalettes.amber.accent, fa: 'کهربایی', en: 'Amber' },
+  { id: 'forest', color: kanzhePalettes.forest.accent, fa: 'سبز جنگلی', en: 'Forest' },
+  { id: 'cobalt', color: kanzhePalettes.cobalt.accent, fa: 'آبی کبالت', en: 'Cobalt' },
+  { id: 'plum', color: kanzhePalettes.plum.accent, fa: 'بادمجانی', en: 'Plum' },
+  { id: 'sand', color: kanzhePalettes.sand.accent, fa: 'شنی', en: 'Sand' },
 ];
 
-/** Old palette ids from the 5.x design are migrated to the closest matte palette. */
-const LEGACY_PALETTES: Record<string, WebPaletteId> = {
-  teal: 'crimson',
-  violet: 'plum',
-  sunset: 'amber',
-  rose: 'crimson',
-  ocean: 'cobalt',
-  emerald: 'forest',
-};
+/** Old palette ids from the 5.x design migrate to the closest matte palette. */
+const LEGACY_PALETTES: Record<string, WebPaletteId> = legacyPaletteMap;
 
 /** Dispatched whenever the canonical appearance/theme changes. */
 export const WEB_THEME_EVENT = 'jm-web-mode-changed';

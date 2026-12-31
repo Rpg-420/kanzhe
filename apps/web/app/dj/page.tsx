@@ -82,7 +82,7 @@ export default function DjPage() {
     if (refB.current) refB.current.volume = 0.85 * crossfade;
   }, [crossfade]);
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">حالت دی‌جی (آزمایشی)</h1>
         <Link href="/" className="jm-ctl">بازگشت به پلیر</Link>
@@ -104,6 +104,6 @@ export default function DjPage() {
           </section>
         </>
       )}
-    </main>
+    </div>
   );
 }

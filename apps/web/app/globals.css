@@ -1,92 +1,124 @@
 :root {
-  --bg: #0b0d10;
-  --fg: #f2f4f8;
-  --muted: #aeb7c2;
-  --accent: #1db9a3;
-  --card: #14171c;
-  --border: #23282f;
-  /* Destructive actions. The background is deliberately dark enough to carry a
-     white label at ≥4.5:1 (WCAG AA); `--danger-fg` is for danger text on a dark
-     surface, where the dark background would disappear into the page. */
-  --danger: #b4232b;
-  --danger-fg: #ff8b8b;
-  /* Label on the teal accent: 6.8:1, so never white. */
-  --on-accent: #04211d;
-  --warning: #e8a33d;
+  /* Kanzhe matte tokens. Canonical values live in
+     packages/design-tokens/src/kanzhe.ts; this block mirrors them and
+     scripts/tokens-check.mjs enforces the parity. */
+  --bg: #0a0a0a;
+  --surface-elevated: #141414;
+  --card: #1a1a1a;
+  --card-hover: #242424;
+  --fg: #f2f2f0;
+  --fg-secondary: #c4c4bf;
+  --muted: #8e8e88;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --play-bg: #f2f2f0;
+  --play-fg: #0f0f0f;
+  --accent: #d33646;
+  --accent-text: #f07884;
+  --accent-soft: rgba(217, 60, 76, 0.14);
+  --on-accent: #ffffff;
+  --danger: #c93838;
+  --danger-fg: #f28b8b;
+  --warning: #c8923c;
+  /* Artwork overlays, scrims and texture inks: shared constants for the shell illustrations. */
+  --on-art: #ffffff;
+  --art-fg: #f5f4f0;
+  --art-fg-soft: #f4f2ec;
+  --scrim: rgba(0, 0, 0, 0.52);
+  --scrim-strong: rgba(12, 12, 12, 0.7);
+  --art-placeholder: #171717;
+  --art-border: #0e0e0e;
+  --groove-a: #1c1c1c;
+  --groove-b: #121212;
+  --vinyl-a: #141414;
+  --vinyl-b: #1f1f1f;
+  --mask-ink: #000000;
+  --ambient: #c94b4b;
+  --ambient-2: #7d2f38;
+  --accent-deep: #1a0d10;
   /* A QR code must sit on pure white to stay scannable. */
   --qr-bg: #ffffff;
-  /* Derived tokens the redesigned markup reads. They were referenced by ~120
-     rules and by the React components but never defined, so every
-     `color: var(--accent-text)` and `background: var(--accent-soft)` silently
-     fell back to `inherit`/transparent. Defined once here off `--accent`, so
-     every palette keeps working without a per-palette rule. */
-  --accent-text: color-mix(in srgb, var(--accent) 80%, #ffffff);
-  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
-  --jm-cover-accent: var(--accent);
-  --surface-elevated: #181c23;
   --card-bg: var(--card);
-  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.35);
-  /* Dark-only palette: tells the browser to paint form controls, scrollbars and
-     the canvas dark instead of the default light chrome. */
+  --jm-cover-accent: var(--accent);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.36);
   color-scheme: dark;
 }
 
-/* ── OLED palette ──────────────────────────────────────────────────────────
-   A third appearance, applied as `data-theme="oled"` on <html>. Only tokens
-   change — nothing here touches sizes, spacing or type, so no layout moves.
-   Pure black is what an OLED panel can actually switch off. */
+/* OLED: only tokens change, so no layout moves. */
 html[data-theme='oled'] {
   --bg: #000000;
   --fg: #f2f4f8;
   --muted: #9aa3ad;
-  --accent: #1db9a3;
-  --card: #080808;
-  --border: #1a1a1a;
+  --surface-elevated: #0c0c0c;
+  --card: #141414;
+  --card-hover: #1f1f1f;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.12);
   --danger: #b4232b;
   --danger-fg: #ff8b8b;
-  --on-accent: #04211d;
   --warning: #e8a33d;
-  --qr-bg: #ffffff;
-  --surface-elevated: #0f1115;
   --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.6);
 }
 
 html[data-theme='light'] {
-  --bg: #f4f6f9;
-  --fg: #11161d;
-  --muted: #5a6573;
-  --card: #ffffff;
-  --border: #dde2e9;
+  --bg: #f2f1ed;
+  --surface-elevated: #faf9f6;
+  --card: #eeede8;
+  --card-hover: #e4e2db;
+  --fg: #171715;
+  --fg-secondary: #3d3d39;
+  --muted: #696962;
+  --border: rgba(23, 23, 21, 0.09);
+  --border-strong: rgba(23, 23, 21, 0.16);
+  --play-bg: #171715;
+  --play-fg: #faf9f6;
+  --accent-text: #b42938;
+  --accent-soft: rgba(180, 41, 56, 0.1);
+  --on-accent: #04211d;
   --danger: #c62828;
   --danger-fg: #b71c1c;
-  --on-accent: #04211d;
-  --warning: #a35f00;
+  --warning: #9a5800;
   --qr-bg: #ffffff;
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.12);
+  --shadow-card: 0 12px 28px rgba(50, 36, 28, 0.14);
   color-scheme: light;
-  /* On a light page the accent must be darkened, not lightened, to stay AA as
-     normal-size text. */
-  --accent-text: color-mix(in srgb, var(--accent) 78%, #000000);
-  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-  --surface-elevated: #ffffff;
-  --card-bg: var(--card);
-  --shadow-card: 0 8px 24px rgba(16, 24, 40, 0.08);
 }
 
-/* Accent palettes. Each palette carries its own `--on-accent` (a dark label)
-   because white on every accent fill failed WCAG AA (2.8–4.2:1) — the label
-   stays the same in light too, where the fills are identical or darker. */
-html[data-palette='teal'] { --accent: #1db9a3; --on-accent: #04211d; }
-html[data-palette='violet'] { --accent: #8b5cf6; --on-accent: #0f0720; }
-html[data-palette='sunset'] { --accent: #f97316; --on-accent: #04211d; }
-html[data-palette='rose'] { --accent: #ec4899; --on-accent: #04211d; }
-html[data-palette='ocean'] { --accent: #3b82f6; --on-accent: #04211d; }
-html[data-palette='emerald'] { --accent: #10b981; --on-accent: #01110d; }
-html[data-theme='light'][data-palette='teal'] { --accent: #0d9488; --accent-text: #0f766e; --on-accent: #04211d; }
-html[data-theme='light'][data-palette='violet'] { --accent-text: #6d3fe0; --on-accent: #0f0720; }
-html[data-theme='light'][data-palette='sunset'] { --accent-text: #b4530c; --on-accent: #04211d; }
-html[data-theme='light'][data-palette='rose'] { --accent-text: #b3245f; --on-accent: #04211d; }
-html[data-theme='light'][data-palette='ocean'] { --accent-text: #1d4ed8; --on-accent: #04211d; }
-html[data-theme='light'][data-palette='emerald'] { --accent: #059669; --accent-text: #047857; --on-accent: #01110d; }
+/* Six matte palettes. Every palette carries its own on-accent label so the fill
+   and the label always travel together. */
+html[data-palette='crimson'] { --accent: #d33646; --accent-text: #f07884; --accent-soft: rgba(217, 60, 76, 0.14); --on-accent: #ffffff; }
+html[data-palette='amber'] { --accent: #c98a32; --accent-text: #e4b56a; --accent-soft: rgba(201, 138, 50, 0.14); --on-accent: #1a1204; }
+html[data-palette='forest'] { --accent: #2fa366; --accent-text: #6cd09a; --accent-soft: rgba(47, 163, 102, 0.14); --on-accent: #062112; }
+html[data-palette='cobalt'] { --accent: #426fa9; --accent-text: #87aee0; --accent-soft: rgba(74, 122, 184, 0.15); --on-accent: #ffffff; }
+html[data-palette='plum'] { --accent: #9a5b7f; --accent-text: #d19bb9; --accent-soft: rgba(154, 91, 127, 0.16); --on-accent: #ffffff; }
+html[data-palette='sand'] { --accent: #b38867; --accent-text: #d8b79d; --accent-soft: rgba(179, 136, 103, 0.15); --on-accent: #1b120b; }
+
+html[data-theme='light'][data-palette='crimson'] { --accent-text: #ad2433; --accent-soft: rgba(173, 36, 51, 0.1); }
+html[data-theme='light'][data-palette='amber'] { --accent-text: #8f5e16; --accent-soft: rgba(143, 94, 22, 0.11); }
+html[data-theme='light'][data-palette='forest'] { --accent-text: #1b7545; --accent-soft: rgba(27, 117, 69, 0.1); }
+html[data-theme='light'][data-palette='cobalt'] { --accent-text: #2d588f; --accent-soft: rgba(45, 88, 143, 0.1); }
+html[data-theme='light'][data-palette='plum'] { --accent-text: #733c5b; --accent-soft: rgba(115, 60, 91, 0.1); }
+html[data-theme='light'][data-palette='sand'] { --accent-text: #785438; --accent-soft: rgba(120, 84, 56, 0.11); }
+
+/* Legacy 5.x palette ids resolve to the closest matte palette so a stored value
+   from before the redesign keeps rendering the same colour. */
+html[data-palette='teal'] { --accent: #d33646; --accent-text: #f07884; --accent-soft: rgba(217, 60, 76, 0.14); --on-accent: #ffffff; }
+html[data-palette='rose'] { --accent: #d33646; --accent-text: #f07884; --accent-soft: rgba(217, 60, 76, 0.14); --on-accent: #ffffff; }
+html[data-palette='sunset'] { --accent: #c98a32; --accent-text: #e4b56a; --accent-soft: rgba(201, 138, 50, 0.14); --on-accent: #1a1204; }
+html[data-palette='emerald'] { --accent: #2fa366; --accent-text: #6cd09a; --accent-soft: rgba(47, 163, 102, 0.14); --on-accent: #062112; }
+html[data-palette='ocean'] { --accent: #426fa9; --accent-text: #87aee0; --accent-soft: rgba(74, 122, 184, 0.15); --on-accent: #ffffff; }
+html[data-palette='violet'] { --accent: #9a5b7f; --accent-text: #d19bb9; --accent-soft: rgba(154, 91, 127, 0.16); --on-accent: #ffffff; }
+html[data-theme='light'][data-palette='teal'] { --accent: #0d9488; --accent-text: #0f766e; --on-accent: #04211d; --accent-soft: rgba(180, 41, 56, 0.1); }
+html[data-theme='light'][data-palette='rose'] { --accent-text: #b3245f; --on-accent: #04211d; --accent-soft: rgba(180, 41, 56, 0.1); }
+html[data-theme='light'][data-palette='sunset'] { --accent-text: #b4530c; --on-accent: #04211d; --accent-soft: rgba(180, 41, 56, 0.1); }
+html[data-theme='light'][data-palette='emerald'] { --accent: #059669; --accent-text: #047857; --on-accent: #01110d; --accent-soft: rgba(180, 41, 56, 0.1); }
+html[data-theme='light'][data-palette='ocean'] { --accent-text: #1d4ed8; --on-accent: #04211d; --accent-soft: rgba(180, 41, 56, 0.1); }
+html[data-theme='light'][data-palette='violet'] { --accent-text: #6d3fe0; --on-accent: #0f0720; --accent-soft: rgba(180, 41, 56, 0.1); }
 
 * { box-sizing: border-box; }
 

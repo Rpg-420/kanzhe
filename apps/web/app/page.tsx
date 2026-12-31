@@ -17,7 +17,7 @@ export default function HomePage() {
 
   if (!mounted) {
     return (
-      <main aria-busy="true" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div aria-busy="true" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <p
           role="status"
           style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}
@@ -36,7 +36,7 @@ export default function HomePage() {
         <div style={{ display: 'flex', gap: 12 }} aria-hidden="true">
           {[0, 1, 2, 3].map((i) => <div key={i} className="kz-skel" style={{ width: 176, height: 210, flex: 'none' }} />)}
         </div>
-      </main>
+      </div>
     );
   }
   return <KanzheHome />;

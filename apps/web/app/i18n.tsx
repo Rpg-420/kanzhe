@@ -119,8 +119,22 @@ export function useLocale(): LocaleCtxValue {
 /** The first focusable element — translated live, unlike static layout copy. */
 export function SkipLink() {
   const { t } = useLocale();
+  // Some shells render `<main id="stage">` (KanzheShell) while others render
+  // `<main id="main">`; point the link at whichever main landmark this page
+  // actually has and make it focusable for keyboard users.
+  const [targetId, setTargetId] = useState('main');
+  useEffect(() => {
+    // Pick the OUTERMOST main: pages rendered inside the shell render their own
+    // <main id="main">, which would otherwise nest two main landmarks and point
+    // the skip link at the inner one.
+    const target = [...document.querySelectorAll('main')].find((m) => !m.parentElement?.closest('main')) ?? document.querySelector('main');
+    if (!target) return;
+    if (!target.id) target.id = 'main';
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    setTargetId(target.id);
+  }, []);
   return (
-    <a href="#main" className="skip-link">
+    <a href={`#${targetId}`} className="skip-link">
       {t('skipToContent')}
     </a>
   );

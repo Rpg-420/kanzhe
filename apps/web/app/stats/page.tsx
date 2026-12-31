@@ -16,10 +16,10 @@ const value: React.CSSProperties = { fontSize: 28, fontWeight: 700, margin: '6px
 
 export default function StatsPage() {
   const { data, status, error, retry } = useResource<ArchiveStats>('/archive/stats');
-  if (!data) return <main id="main" className="jm-page"><h1>آمار آرشیو</h1><ResourceMessage status={status} error={error} retry={retry} /></main>;
+  if (!data) return <div id="main" className="jm-page"><h1>آمار آرشیو</h1><ResourceMessage status={status} error={error} retry={retry} /></div>;
   const s = data;
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">آمار آرشیو کانژه</h1>
         <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><Link href="/games/lyric" className="jm-ctl">بازی حدس ترانه</Link><Link href="/rails" className="jm-ctl">ریل‌های کشف</Link><Link href="/dj" className="jm-ctl">حالت دی‌جی</Link><Link href="/offline" className="jm-ctl">کتابخانهٔ آفلاین</Link><Link href="/requests" className="jm-ctl">درخواست آهنگ</Link><Link href="/" className="jm-ctl">بازگشت به پلیر</Link></span>
@@ -52,6 +52,6 @@ export default function StatsPage() {
           <li><strong>هویت و شفافیت:</strong> برای هر ترک منبع، وضعیت probe و نسخه‌های آرشیوی قابل مشاهده است (صفحهٔ شفافیت منبع در صفحهٔ هر آهنگ).</li>
         </ul>
       </section>
-    </main>
+    </div>
   );
 }

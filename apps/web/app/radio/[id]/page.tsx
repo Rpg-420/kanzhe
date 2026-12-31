@@ -58,7 +58,7 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
   }
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
         <Link href={id ? `/u/${encodeURIComponent(id)}` : '/'} className="jm-ctl">
           {locale === 'fa' ? '→' : '←'} {locale === 'fa' ? 'بازگشت به پروفایل' : 'Back to profile'}
@@ -178,7 +178,7 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
           )}
         </>
       )}
-    </main>
+    </div>
   );
 }
 

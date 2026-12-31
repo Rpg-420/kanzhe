@@ -25,6 +25,8 @@ done
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=6 "$HOST" bash -s -- "$REMOTE" "$STAMP" "${SERVICES// /,}" "$UPLOAD" <<'REMOTE_SCRIPT'
 set -euo pipefail
 umask 077
+exec 9>/run/lock/kanzhe-deploy.lock
+flock -w 180 9 || { echo 'Another deployment or cache maintenance is active' >&2; exit 1; }
 REMOTE=$1 STAMP=$2 SERVICES="${3//,/ }" UPLOAD=$4
 # SSH joins its arguments and re-splits them on the remote shell. Services travel
 # comma-separated so both names remain inside one positional argument.
@@ -81,7 +83,15 @@ for attempt in $(seq 1 40); do
     # Source/DB snapshots and release staging dirs used to grow without bound.
     # Keep the newest three stamps (source + db + manifest) for rollback and
     # drop older staging copies; offsite copies live in S3/upload.am.
-    find backups -maxdepth 1 -type f \( -name 'source-*.tgz' -o -name 'db-*.sql.gz' -o -name 'manifest-*.txt' \) -printf '%T@ %p\n' 2>/dev/null | sort -nr | tail -n +10 | cut -d' ' -f2- | xargs -r rm -f || true
+    # Nightly dumps share this folder, but have no matching manifest. Never
+    # remove them as a side effect of rotating a deployment.
+    for manifest in $(ls -1r backups/manifest-????????-??????.txt | tail -n +4); do
+      old=${manifest#backups/manifest-}; old=${old%.txt}
+      [[ $old =~ ^[0-9]{8}-[0-9]{6}$ ]] || continue
+      rm -f -- "backups/source-$old.tgz" "$manifest"
+    done
+    # DB dumps age out separately under the host's daily backup policy.
+    rm -f -- "$UPLOAD" "$UPLOAD.sha256"
     ls -1dt releases/* 2>/dev/null | tail -n +4 | xargs -r rm -rf || true
     exit 0
   fi

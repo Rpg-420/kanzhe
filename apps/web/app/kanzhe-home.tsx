@@ -641,7 +641,6 @@ export default function KanzheHome() {
                   type="button"
                   className={`live-strip-item${tuned ? ' is-active' : ''}`}
                   title={playing ? `توقف پخش ${s.nameFa}` : `پخش زندهٔ ${s.nameFa}`}
-                  aria-label={playing ? `توقف پخش ${s.nameFa}` : `پخش زندهٔ ${s.nameFa}`}
                   aria-pressed={playing}
                   disabled={busy}
                   onClick={() => void radio.toggleStation(s.slug)}
@@ -688,7 +687,7 @@ export default function KanzheHome() {
         <section className="hero rise" style={{ ['--i' as string]: 2 }} aria-label="پیشنهاد ویژه">
           <div className="hero-media">
             <div className="vinyl" aria-hidden="true" />
-            <div className="hero-cover"><Cover src={hero.coverUrl} alt="" seed={hero.title} /></div>
+            <div className="hero-cover"><Cover src={hero.coverUrl} alt={`کاور ${hero.title}`} seed={hero.title} /></div>
           </div>
           <div className="hero-body">
             <span className="hero-kicker">{current?.id === hero.id ? 'در حال پخش' : 'پیشنهاد ویژه کانژه'}</span>
@@ -936,7 +935,6 @@ export default function KanzheHome() {
                   type="button"
                   className={`radio-tile${tuned ? ' is-active' : ''}`}
                   title={playing ? `توقف پخش ${s.nameFa}` : `پخش زندهٔ ${s.nameFa}`}
-                  aria-label={playing ? `توقف پخش ${s.nameFa}` : `پخش زندهٔ ${s.nameFa}`}
                   aria-pressed={playing}
                   disabled={busy || !s.currentTrack}
                   onClick={() => void radio.toggleStation(s.slug)}

@@ -9,9 +9,9 @@ const labels: Record<string, string> = { original: 'اصلی', remix: 'ریمی�
 export default function VersionsPage() {
   const params = useParams<{ id: string }>(); const id = params?.id;
   const { data, status, error, retry } = useResource<Res>(id ? `/tracks/${encodeURIComponent(id)}/versions` : null);
-  if (!data) return <main id="main" className="jm-page"><Link href={`/track/${id}`} className="jm-ctl">بازگشت به آهنگ</Link><ResourceMessage status={status} error={error} retry={retry} /></main>;
+  if (!data) return <div id="main" className="jm-page"><Link href={`/track/${id}`} className="jm-ctl">بازگشت به آهنگ</Link><ResourceMessage status={status} error={error} retry={retry} /></div>;
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">همهٔ نسخه‌ها</h1>
         <Link href={`/track/${id}`} className="jm-ctl">بازگشت به آهنگ</Link>
@@ -25,6 +25,6 @@ export default function VersionsPage() {
           </li>
         ))}
       </ul>
-    </main>
+    </div>
   );
 }

@@ -265,7 +265,7 @@ export default function SecurityPage() {
   };
 
   return (
-    <main id="main" className="sec-page">
+    <div id="main" className="sec-page">
       <header className="sec-head">
         <div className="sec-head-title">
           <span className="sec-head-icon" aria-hidden="true">
@@ -376,6 +376,6 @@ export default function SecurityPage() {
         </>
       )}
       {dialog}
-    </main>
+    </div>
   );
 }

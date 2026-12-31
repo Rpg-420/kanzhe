@@ -13,7 +13,7 @@ export default function LyricQuizPage() {
   const answered = questions.filter((q) => answers[q.id]).length;
   const score = questions.filter((q) => answers[q.id] === q.correctId).length;
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">این بیت از کدام آهنگ است؟</h1>
         <Link href="/" className="jm-ctl">بازگشت به پلیر</Link>
@@ -43,6 +43,6 @@ export default function LyricQuizPage() {
           <div style={{ marginTop: 14 }}><button type="button" className="jm-ctl" onClick={() => { setAnswers({}); retry(); }}>بازی جدید</button></div>
         </>
       )}
-    </main>
+    </div>
   );
 }

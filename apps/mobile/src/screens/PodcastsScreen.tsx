@@ -22,6 +22,7 @@ import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';
 import { getAllPodcastResumeMs } from '../podcast-resume';
+import { selectPlayablePodcastEpisodes } from '../podcast-queue';
 import { ambientForTrack, useAppTheme, type Theme } from '../theme';
 import { EmptyState, Skeleton } from '../ui';
 import {
@@ -206,9 +207,16 @@ export function PodcastsScreen({
     };
   }
 
-  const playableEpisodes = selectedShow
-    ? episodes.map((ep) => toTrack(ep, selectedShow))
-    : [];
+  const playableEpisodes = useMemo(
+    () => selectedShow ? episodes.map((ep) => toTrack(ep, selectedShow)) : [],
+    [episodes, selectedShow],
+  );
+  const playableQueue = useMemo(
+    () => selectPlayablePodcastEpisodes(episodes, playableEpisodes),
+    [episodes, playableEpisodes],
+  );
+
+  const queuedByEpisode = useMemo(() => new Map(playableQueue.map(({ episode, track }) => [episode.id, track])), [playableQueue]);
 
   const showCount = (show: PodcastShow) => show.episodeCount ?? show._count?.episodes ?? 0;
 
@@ -351,12 +359,12 @@ export function PodcastsScreen({
       ) : selectedShow ? (
         <>
           {featureCard(selectedShow, {
-            primaryLabel: playableEpisodes.find((t) => Boolean(t.streamUrl))
+            primaryLabel: playableQueue.length > 0
               ? (lang === 'fa' ? 'پخش قسمت تازه' : 'Play latest')
               : (lang === 'fa' ? 'در دسترس نیست' : 'Unavailable'),
             onPrimary: () => {
-              const usable = playableEpisodes.filter((t) => Boolean(t.streamUrl));
-              if (usable.length > 0) onPlayEpisode(usable[0]!, usable);
+              const [first] = playableQueue;
+              if (first) onPlayEpisode(first.track, playableQueue.map(({ track }) => track));
             },
             secondaryLabel: lang === 'fa' ? 'نشان‌ها' : 'Bookmarks',
             onSecondary: () => {
@@ -377,9 +385,9 @@ export function PodcastsScreen({
             ) : (
               <CardBox padded={false} style={{ marginTop: 8, paddingHorizontal: 12, paddingVertical: 6 }}>
                 {episodes.map((ep, idx) => {
-                  const trk = playableEpisodes[idx]!;
-                  const isCurrent = currentTrackId === trk.id;
-                  const disabled = ep.playable === false || !trk.streamUrl;
+                  const playableTrack = queuedByEpisode.get(ep.id);
+                  const isCurrent = playableTrack ? currentTrackId === playableTrack.id : false;
+                  const disabled = !playableTrack;
                   const bm = bookmarks.some((b) => b.id === `pod-${ep.id}`);
                   const secs = episodeSeconds(ep);
                   const epNo = Math.max(1, (showCount(selectedShow) || episodes.length) - idx);
@@ -398,7 +406,7 @@ export function PodcastsScreen({
                     <Pressable
                       key={ep.id}
                       disabled={disabled}
-                      onPress={() => { if (!disabled) onPlayEpisode(trk, playableEpisodes.filter((x) => Boolean(x.streamUrl))); }}
+                      onPress={() => { if (playableTrack) onPlayEpisode(playableTrack, playableQueue.map(({ track }) => track)); }}
                       accessibilityRole="button"
                       accessibilityState={{ disabled, selected: isCurrent }}
                       accessibilityLabel={text(ep.title)}

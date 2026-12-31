@@ -66,7 +66,7 @@ export function birthDateToInput(iso: string | null | undefined): string {
 export function parseBirthDateInput(raw: string): { ok: true; iso: string | null } | { ok: false } {
   const value = asciiDigits(raw.trim());
   if (!value) return { ok: true, iso: null };
-  const parts = value.split(/[\/\-.\s]+/).map((part) => Number(part));
+  const parts = value.split(/[/\-.\s]+/).map((part) => Number(part));
   if (parts.length !== 3 || parts.some((part) => !Number.isInteger(part))) return { ok: false };
   const [first, second, third] = parts as [number, number, number];
   let gy: number;

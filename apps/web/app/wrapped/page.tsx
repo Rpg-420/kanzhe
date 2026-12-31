@@ -76,7 +76,7 @@ export default function WrappedPage() {
   const maxHour = data?.byHour?.length ? Math.max(...data.byHour, 1) : 1;
 
   return (
-    <main id="main" style={wrap}>
+    <div id="main" style={wrap}>
       <header style={headerRow}>
         <h1 style={{ fontSize: 26, margin: 0 }}>{tr('wrappedTitle')}</h1>
         <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -226,7 +226,7 @@ export default function WrappedPage() {
           onClose={() => setShowStory(false)}
         />
       )}
-    </main>
+    </div>
   );
 }
 

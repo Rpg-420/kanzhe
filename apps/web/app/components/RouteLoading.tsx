@@ -19,7 +19,7 @@ export function RouteLoading({ label, landmark = true }: { label: string; landma
       <p style={{ ...mutedText, margin: 0, fontSize: 12 }}>{label}</p>
     </div>
   );
-  // Routes with their own layout already own `<main id="main">`; a second
+  // Routes with their own layout already own `<div id="main">`; a second
   // landmark there would duplicate the id, so let that caller opt out.
-  return landmark ? <main id="main" style={pageWrap}>{body}</main> : <div style={pageWrap}>{body}</div>;
+  return landmark ? <div id="main" style={pageWrap}>{body}</div> : <div style={pageWrap}>{body}</div>;
 }

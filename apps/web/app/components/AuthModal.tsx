@@ -66,6 +66,8 @@ export function AuthModal() {
   const [otpBusy, setOtpBusy] = useState(false);
   const formRef = useRef<HTMLFormElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -171,10 +173,54 @@ export function AuthModal() {
     return () => { cancelled = true; };
   }, [open]);
 
+  // Focus management for the modal: move focus into the dialog on open, keep
+  // Tab/Shift+Tab inside it, and hand focus back to the opener on close.
   useEffect(() => {
     if (!open) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    openerRef.current = previous;
+    const timer = window.setTimeout(() => {
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const firstField = dialog.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
+      const firstControl = firstField ?? dialog.querySelector<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      firstControl?.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      const opener = openerRef.current;
+      if (opener && opener.isConnected) opener.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') close();
+      if (ev.key === 'Escape') {
+        close();
+        return;
+      }
+      if (ev.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector))
+        .filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (focusables.length === 0) return;
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      if (!dialog.contains(document.activeElement)) {
+        ev.preventDefault();
+        (ev.shiftKey ? last : first).focus();
+        return;
+      }
+      if (ev.shiftKey && document.activeElement === first) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && document.activeElement === last) {
+        ev.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -663,7 +709,7 @@ export function AuthModal() {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="auth-dialog" id="authDialog">
+      <div className="auth-dialog" id="authDialog" ref={dialogRef}>
         <button type="button" className="auth-close" onClick={close} aria-label="بستن">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M18 6 6 18M6 6l12 12" />

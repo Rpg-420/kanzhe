@@ -557,7 +557,7 @@ export function PlayerDock() {
   return (
     <>
       {/* ── End drawer: lyrics & queue ── */}
-      <aside className="drawer" id="playerDrawer" role="dialog" aria-label="متن آهنگ و صف پخش">
+      <div className="drawer" id="playerDrawer" role="dialog" aria-label="متن آهنگ و صف پخش">
         <div className="drawer-head">
           <div className="drawer-tabs">
             <button
@@ -634,13 +634,13 @@ export function PlayerDock() {
             </>
           )}
         </div>
-      </aside>
+      </div>
 
       {/* ── Bottom player ── */}
       <footer className={`player${playing ? ' is-playing' : ''}`} aria-label="پخش‌کننده">
         <div className={`p-now${playing ? ' active' : ''}`}>
           <button type="button" className="p-cover-btn" onClick={() => openNow('lyrics')} title="متن آهنگ" aria-label="متن آهنگ">
-            <Cover src={current?.coverUrl} alt="" seed={current?.title ?? 'کانژه'} />
+            <Cover src={current?.coverUrl} alt={current ? `کاور ${current.title}` : ''} seed={current?.title ?? 'کانژه'} />
           </button>
           <div className="p-meta-wrap">
             <button type="button" className="p-meta-btn" onClick={() => openNow('lyrics')} title="نمایش متن آهنگ">
@@ -955,7 +955,7 @@ export function PlayerDock() {
             zIndex: 100000,
             display: 'flex',
             flexDirection: 'column',
-            background: 'linear-gradient(180deg, var(--bg, #0b0d10) 0%, var(--card, #12161b) 100%)',
+            background: 'linear-gradient(180deg, var(--bg) 0%, var(--card) 100%)',
             padding: '16px 18px 26px',
             gap: 12,
             overflow: 'auto',
@@ -999,7 +999,7 @@ export function PlayerDock() {
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg>
             </button>
             <button type="button" className="p-btn" onClick={() => prev()} aria-label="آهنگ قبلی" style={npBtn}><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2.2v12H6zm3.8 6L19 6v12z" /></svg></button>
-            <button type="button" className="np-play" onClick={() => toggle()} aria-label={playing ? 'توقف' : 'پخش'} style={{ ...npBtn, width: 62, height: 62, borderRadius: '50%', background: 'var(--accent, #e11d48)', color: 'var(--on-accent, #fff)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+            <button type="button" className="np-play" onClick={() => toggle()} aria-label={playing ? 'توقف' : 'پخش'} style={{ ...npBtn, width: 62, height: 62, borderRadius: '50%', background: 'var(--accent)', color: 'var(--on-accent)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
               {playing ? <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" /></svg> : <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>}
             </button>
             <button type="button" className="p-btn" onClick={() => next()} aria-label="آهنگ بعدی" style={npBtn}><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.8 6H18v12h-2.2zM5 6l9.2 6L5 18z" /></svg></button>

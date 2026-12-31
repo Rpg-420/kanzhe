@@ -332,7 +332,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   };
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         <LocaleToggle />
@@ -573,7 +573,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
           messages={{ notfound: 'playlistNotFound' }}
         />
       )}
-    </main>
+    </div>
   );
 }
 

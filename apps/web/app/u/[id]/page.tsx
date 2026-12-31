@@ -161,7 +161,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
   );
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       {header}
       {status === 'loading' && (
         <div style={{ display: 'grid', gap: 10, marginTop: 14 }} role="status" aria-live="polite" aria-label={tr('loading')}>
@@ -336,7 +336,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
           )}
         </>
       )}
-    </main>
+    </div>
   );
 }
 

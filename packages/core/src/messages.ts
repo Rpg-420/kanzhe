@@ -815,7 +815,7 @@ const fa = {
   campaignsTestPhChat: 'شناسهٔ چت',
 
   // ── advanced track tools ───────────────────────────────────────────────
-  trackToolsToggle: 'ابزارهای پیشرفتهٔ ترک',
+  trackToolsToggle: 'ابزارهای آهنگ',
   trackToolsLoudness: 'بلندی صدا و گین (ReplayGain)',
   trackToolsGainDb: 'گین (dB، بین ۳۰- تا ۳۰+)',
   trackToolsPeak: 'پیک (بزرگ‌تر از ۰ تا ۴)',

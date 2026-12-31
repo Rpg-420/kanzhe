@@ -1,49 +1,42 @@
-// Phase 5.1 token parity guard.
+// Design-token parity guard for the Kanzhe shell.
 //
-// packages/design-tokens/src/colors.ts is the CANONICAL source for every colour
-// token. apps/web/app/globals.css declares those tokens as literals (generated
-// from colors.ts via cssVariables, then AA-hardened). This script re-derives the
-// canonical values by parsing colors.ts and compares them against globals.css so
-// the two can never silently drift.
+// packages/design-tokens/src/kanzhe.ts is the CANONICAL source for the colour
+// tokens of the matte Kanzhe design. apps/web/app/globals.css is the single CSS
+// place those tokens are declared; kanzhe.css and kanzhe-pro.css must only
+// consume them (a declaration there would be a conflicting definition).
 //
-// Self-contained on purpose: it parses colors.ts text rather than importing the
-// TS sources, so it runs with plain `node` (no TS loader) and can be wired into
-// CI / precommit cheaply.
+// This script parses kanzhe.ts text (no TS loader needed) and compares it with
+// globals.css, checks that the six palettes + light overrides are complete,
+// that the legacy palette ids still resolve, and that every text/surface pair
+// clears WCAG AA. Exit 0 = in sync, 1 = drift.
 //
-// Exit 0 = in sync, 1 = drift.
-//
-//   npm run tokens:check
+//   node scripts/tokens-check.mjs [cssPath] [tsPath]
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url);
-const css = readFileSync(new URL('apps/web/app/globals.css', ROOT), 'utf8');
-const colorsTs = readFileSync(new URL('packages/design-tokens/src/colors.ts', ROOT), 'utf8');
+const cssPath = process.argv[2] ? resolve(process.argv[2]) : new URL('apps/web/app/globals.css', ROOT);
+const tsPath = process.argv[3] ? new URL(process.argv[3], 'file:') : new URL('packages/design-tokens/src/kanzhe.ts', ROOT);
+const css = readFileSync(cssPath, 'utf8');
+const ts = readFileSync(tsPath, 'utf8');
+const consumerPaths = ['apps/web/app/kanzhe.css', 'apps/web/app/kanzhe-pro.css'];
+const consumers = consumerPaths.map((rel) => ({
+  rel,
+  text: process.argv[2] ? '' : readFileSync(new URL(rel, ROOT), 'utf8'),
+}));
 
 /** Normalise a colour value so formatting differences don't false-positive. */
 function norm(v) {
-  return String(v).replace(/\s+/g, '').toLowerCase();
-}
-
-/**
- * `--accent-text` / `--accent-soft` are intentionally DERIVED from `--accent`
- * with `color-mix()` in globals.css so a runtime accent (admin branding, the
- * palette picker) carries its readable text and tint with it. Exact equality
- * with colors.ts is therefore not the right assertion for those two: accept a
- * well-formed derivation that references `--accent`, and keep exact matching
- * for every literal token.
- */
-// NOTE: matched against norm(value), i.e. whitespace-stripped and lowercased.
-const DERIVED_FROM_ACCENT = /^color-mix\(insrgb,var\(--accent\)/;
-function isAccentDerived(cssVar, value) {
-  return (cssVar === '--accent-text' || cssVar === '--accent-soft')
-    && DERIVED_FROM_ACCENT.test(norm(value));
+  return String(v)
+    .replace(/\s+/g, '')
+    .replace(/([,(])0\./g, '$1.')
+    .replace(/\.(\d*?)0+(?=[,)])/g, '.$1')
+    .toLowerCase();
 }
 
 /** Pull the --var: value; declarations out of a `selector { ... }` block. */
 function cssBlock(text, selector) {
   const i = text.indexOf(selector);
-  // A missing block is DRIFT, not a crash: return null so the caller reports it
-  // as a problem and the check keeps scanning the remaining palettes.
   if (i === -1) return null;
   const open = text.indexOf('{', i);
   let depth = 0;
@@ -62,176 +55,192 @@ function cssBlock(text, selector) {
   return out;
 }
 
-// ── parse colors.ts ────────────────────────────────────────────────────────
-const themesSrc = colorsTs.match(/export const themes = \{([\s\S]*?)\n\} as const;/)[1];
-const themes = {};
-for (const name of ['dark', 'oled', 'light']) {
-  const body = themesSrc.match(new RegExp(`\\b${name}:\\s*\\{([\\s\\S]*?)\\n\\s*\\},`))[1];
-  const t = {};
-  for (const line of body.split('\n')) {
-    const m = line.split('//')[0].match(/\s*(\w+):\s*'([^']+)'/);
-    if (m) t[m[1]] = m[2];
+// ── parse kanzhe.ts ────────────────────────────────────────────────────────
+function parseFlatObjects(src, startMarker) {
+  const start = src.indexOf(startMarker);
+  if (start === -1) throw new Error(`tokens-check: ${startMarker} not found in kanzhe.ts`);
+  const open = src.indexOf('{', start);
+  let depth = 0;
+  let end = open;
+  for (; end < src.length; end += 1) {
+    if (src[end] === '{') depth += 1;
+    else if (src[end] === '}') {
+      depth -= 1;
+      if (depth === 0) break;
+    }
   }
-  themes[name] = t;
-}
-
-const palSrc = colorsTs.match(/accentPalettes: Record<string, AccentPalette> = \{([\s\S]*?)\n\};/)[1];
-const palettes = {};
-{
+  const body = src.slice(open + 1, end);
+  const groups = {};
   let cur = null;
-  for (const line of palSrc.split('\n')) {
+  let level = 0;
+  for (const line of body.split('\n')) {
     const code = line.split('//')[0];
-    const open = code.match(/\s*(\w+):\s*\{\s*$/);
-    if (open && open[1] !== 'accentText') {
-      cur = open[1];
-      palettes[cur] = {};
+    const openMatch = code.match(/^\s*(\w+):\s*\{\s*$/);
+    if (openMatch) {
+      cur = openMatch[1];
+      groups[cur] = {};
+      level = 1;
+      continue;
+    }
+    if (level === 1 && /^\s*\},?\s*$/.test(code)) {
+      cur = null;
+      level = 0;
       continue;
     }
     if (cur) {
-      for (const key of ['accent', 'onAccent', 'accentSoft', 'lightAccent', 'lightAccentSoft']) {
-        const m = code.match(new RegExp(`\\s*${key}:\\s*'([^']+)'`));
-        if (m) palettes[cur][key] = m[1];
-      }
-      const at = code.match(/dark:\s*'([^']+)'.*?oled:\s*'([^']+)'.*?light:\s*'([^']+)'/);
-      if (at) palettes[cur].accentText = { dark: at[1], oled: at[2], light: at[3] };
-      if (/^\s*\},/.test(code)) cur = null;
+      const m = code.match(/^\s*(\w+):\s*'([^']+)'/);
+      if (m) groups[cur][m[1]] = m[2];
     }
   }
+  return groups;
 }
 
-/** Canonical accent fill + tint for a theme, applying the light variant when present. */
-function accentFor(theme, paletteName) {
-  const p = palettes[paletteName];
-  return {
-    accent: theme === 'light' && p.lightAccent ? p.lightAccent : p.accent,
-    accentSoft: theme === 'light' && p.lightAccentSoft ? p.lightAccentSoft : p.accentSoft,
-  };
-}
+const themes = parseFlatObjects(ts, 'export const kanzheThemes = {');
+const palettes = parseFlatObjects(ts, 'export const kanzhePalettes = {');
 
-// Theme-surface tokens owned by colors.ts. Web-only declarations (--qr-bg,
-// color-scheme) and shadows are intentionally NOT compared.
-const THEME_VAR_TO_TOKEN = {
+// Theme keys that must appear as CSS custom properties when the theme defines them.
+const THEME_VAR_TO_KEY = {
   '--bg': 'bg',
-  '--fg': 'fg',
-  '--muted': 'muted',
-  '--card': 'card',
   '--surface-elevated': 'surfaceElevated',
+  '--card': 'card',
+  '--card-hover': 'cardHover',
+  '--fg': 'fg',
+  '--fg-secondary': 'fgSecondary',
+  '--muted': 'muted',
   '--border': 'border',
+  '--border-strong': 'borderStrong',
+  '--play-bg': 'playBg',
+  '--play-fg': 'playFg',
   '--danger': 'danger',
   '--danger-fg': 'dangerFg',
   '--warning': 'warning',
+  '--shadow-lg': 'shadowLg',
+  '--shadow-card': 'shadowCard',
 };
 
 const problems = [];
 
-// 1. The default :root must equal the canonical dark + teal block.
+// 1. :root mirrors the canonical dark theme + the default (crimson) palette.
 const root = cssBlock(css, ':root');
 if (!root) problems.push(':root block not found in globals.css');
-const teal = palettes.teal;
-const tealAccent = accentFor('dark', 'teal');
-const rootExpected = {
-  '--bg': themes.dark.bg,
-  '--fg': themes.dark.fg,
-  '--muted': themes.dark.muted,
-  '--card': themes.dark.card,
-  '--surface-elevated': themes.dark.surfaceElevated,
-  '--border': themes.dark.border,
-  '--danger': themes.dark.danger,
-  '--danger-fg': themes.dark.dangerFg,
-  '--warning': themes.dark.warning,
-  '--accent': tealAccent.accent,
-  '--accent-text': teal.accentText.dark,
-  '--on-accent': teal.onAccent,
-  '--accent-soft': tealAccent.accentSoft,
-};
-for (const [cssVar, value] of Object.entries(rootExpected)) {
-  if (!(cssVar in root)) {
-    problems.push(`:root is missing canonical token ${cssVar}`);
-    continue;
+const crimson = palettes.crimson;
+if (!crimson) problems.push('colors.ts source is missing the crimson palette');
+if (root) {
+  for (const [cssVar, key] of Object.entries(THEME_VAR_TO_KEY)) {
+    const canonical = themes.dark?.[key];
+    if (!canonical) continue;
+    if (!(cssVar in root)) {
+      problems.push(`:root is missing token ${cssVar}`);
+      continue;
+    }
+    if (norm(root[cssVar]) !== norm(canonical)) {
+      problems.push(`:root ${cssVar}: globals.css=${root[cssVar]} but kanzhe.ts=${canonical}`);
+    }
   }
-  if (isAccentDerived(cssVar, root[cssVar])) continue;
-  if (norm(root[cssVar]) !== norm(value)) {
-    problems.push(`:root ${cssVar}: globals.css=${root[cssVar]} but colors.ts=${value}`);
+  for (const [cssVar, key] of [['--accent', 'accent'], ['--accent-text', 'accentText'], ['--accent-soft', 'accentSoft'], ['--on-accent', 'onAccent']]) {
+    if (!crimson) break;
+    if (norm(root[cssVar]) !== norm(crimson[key])) {
+      problems.push(`:root ${cssVar}: globals.css=${root[cssVar]} but kanzhe.ts=${crimson[key]}`);
+    }
   }
 }
 
-// 2. oled + light theme blocks must match the canonical theme surfaces.
-//    --accent / --accent-soft come from the canonical per-palette light variant;
-//    --accent-text and --on-accent are theme-level here (the default teal):
-//    --on-accent on light is #ffffff because the light accent fills are pale and
-//    the dark on-accent label fails on them — it is AA-measured, not drift.
-const lightTeal = accentFor('light', 'teal');
-for (const theme of ['oled', 'light']) {
-  const sel = `html[data-theme='${theme}']`;
-  const block = cssBlock(css, sel) ?? {};
-  if (!Object.keys(block).length) problems.push(`${sel} block not found in globals.css`);
-  const overrides = theme === 'light'
-    ? { '--accent': lightTeal.accent, '--accent-soft': lightTeal.accentSoft }
-    : {};
-  for (const [cssVar, tokenKey] of Object.entries(THEME_VAR_TO_TOKEN)) {
-    const canonical = cssVar in overrides ? overrides[cssVar] : themes[theme][tokenKey];
+// 2. Every theme override block only redeclares tokens the theme itself defines
+//    (anything absent inherits from :root by design — OLED keeps dark ink).
+for (const themeName of ['oled', 'light']) {
+  const sel = `html[data-theme='${themeName}']`;
+  const block = cssBlock(css, sel);
+  if (!block) {
+    problems.push(`${sel} block not found in globals.css`);
+    continue;
+  }
+  const theme = themes[themeName] ?? {};
+  for (const [cssVar, key] of Object.entries(THEME_VAR_TO_KEY)) {
+    const canonical = theme[key];
+    if (!canonical) continue;
     if (!(cssVar in block)) {
       problems.push(`${sel} is missing token ${cssVar}`);
       continue;
     }
     if (norm(block[cssVar]) !== norm(canonical)) {
-      problems.push(`${sel} ${cssVar}: globals.css=${block[cssVar]} but colors.ts=${canonical}`);
+      problems.push(`${sel} ${cssVar}: globals.css=${block[cssVar]} but kanzhe.ts=${canonical}`);
+    }
+  }
+  for (const cssVar of Object.keys(block)) {
+    const key = THEME_VAR_TO_KEY[cssVar];
+    if (key && !(key in theme) && cssVar !== '--shadow-card') {
+      problems.push(`${sel} declares ${cssVar} but the canonical ${themeName} theme does not define it`);
     }
   }
 }
 
-// 3a. The base palette block must publish all four accent vars (dark/OLED base).
-// 3b. The light override block must publish --accent-text on every palette; any
-//     accent/accent-soft it does publish must match the resolved light variant.
-for (const name of Object.keys(palettes)) {
-  const p = palettes[name];
-
+// 3. The six matte palettes: base block + light override, complete and in sync.
+for (const [name, p] of Object.entries(palettes)) {
   const baseSel = `html[data-palette='${name}']`;
-  const base = cssBlock(css, baseSel) ?? {};
-  if (!Object.keys(base).length) problems.push(`${baseSel} block not found in globals.css`);
-  // Only the two literal accents belong to a palette block: --accent-text and
-  // --accent-soft are DERIVED from --accent in :root (see isAccentDerived), so a
-  // palette rule must not pin them to one palette's literal value.
-  const baseExpected = {
-    '--accent': p.accent,
-    '--on-accent': p.onAccent,
-  };
-  for (const [cssVar, value] of Object.entries(baseExpected)) {
-    if (!(cssVar in base)) {
-      problems.push(`${baseSel} is missing ${cssVar}`);
-      continue;
-    }
-    if (isAccentDerived(cssVar, base[cssVar])) continue;
-    if (norm(base[cssVar]) !== norm(value)) {
-      problems.push(`${baseSel} ${cssVar}: globals.css=${base[cssVar]} but colors.ts=${value}`);
+  const base = cssBlock(css, baseSel);
+  if (!base) {
+    problems.push(`${baseSel} block not found in globals.css`);
+  } else {
+    for (const [cssVar, key] of [['--accent', 'accent'], ['--accent-text', 'accentText'], ['--accent-soft', 'accentSoft'], ['--on-accent', 'onAccent']]) {
+      if (!(cssVar in base)) {
+        problems.push(`${baseSel} is missing ${cssVar}`);
+      } else if (norm(base[cssVar]) !== norm(p[key])) {
+        problems.push(`${baseSel} ${cssVar}: globals.css=${base[cssVar]} but kanzhe.ts=${p[key]}`);
+      }
     }
   }
-
-  const light = accentFor('light', name);
   const lightSel = `html[data-theme='light'][data-palette='${name}']`;
-  const lb = cssBlock(css, lightSel) ?? {};
-  if (!Object.keys(lb).length) {
+  const lb = cssBlock(css, lightSel);
+  if (!lb) {
     problems.push(`${lightSel} block not found in globals.css`);
     continue;
   }
-  if (!('--accent-text' in lb)) {
-    problems.push(`${lightSel} is missing --accent-text`);
-  } else if (isAccentDerived('--accent-text', lb['--accent-text'])) {
-    // Derived from --accent on purpose (see isAccentDerived); nothing to compare.
-  } else if (norm(lb['--accent-text']) !== norm(p.accentText.light)) {
-    problems.push(`${lightSel} --accent-text: globals.css=${lb['--accent-text']} but colors.ts=${p.accentText.light}`);
-  }
-  for (const cssVar of ['--accent', '--accent-soft']) {
-    if (cssVar in lb && norm(lb[cssVar]) !== norm(light[cssVar === '--accent' ? 'accent' : 'accentSoft'])) {
-      problems.push(`${lightSel} ${cssVar}: globals.css=${lb[cssVar]} but colors.ts=${light[cssVar === '--accent' ? 'accent' : 'accentSoft']}`);
+  for (const [cssVar, key] of [['--accent-text', 'lightAccentText'], ['--accent-soft', 'lightAccentSoft']]) {
+    if (!(cssVar in lb)) {
+      problems.push(`${lightSel} is missing ${cssVar}`);
+    } else if (norm(lb[cssVar]) !== norm(p[key])) {
+      problems.push(`${lightSel} ${cssVar}: globals.css=${lb[cssVar]} but kanzhe.ts=${p[key]}`);
     }
+  }
+  if ('--accent' in lb) {
+    problems.push(`${lightSel} overrides --accent; the light theme reuses the palette fill`);
   }
 }
 
-// 4. Text/surface pairs must clear WCAG AA (4.5:1): dark, OLED and light
-//    themes plus every accent palette's label and light-theme accent text.
+// 4. Legacy 5.x palette ids must still resolve to a matte palette.
+const legacyMatch = ts.match(/legacyPaletteMap[^=]*=\s*\{([\s\S]*?)\};/);
+const legacy = {};
+if (legacyMatch) {
+  for (const m of legacyMatch[1].matchAll(/(\w+):\s*'([^']+)'/g)) legacy[m[1]] = m[2];
+}
+for (const [legacyId, target] of Object.entries(legacy)) {
+  const sel = `html[data-palette='${legacyId}']`;
+  const block = cssBlock(css, sel);
+  if (!block) {
+    problems.push(`${sel} legacy alias not found in globals.css`);
+    continue;
+  }
+  const p = palettes[target];
+  if (p && norm(block['--accent']) !== norm(p.accent)) {
+    problems.push(`${sel} should alias ${target}: globals.css=${block['--accent']} but kanzhe.ts=${p.accent}`);
+  }
+}
+
+// 5. No conflicting definitions: the consuming sheets must not declare the
+//    tokens they are supposed to read from globals.css.
+const ownedVars = Object.keys(THEME_VAR_TO_KEY);
+for (const { rel, text } of consumers) {
+  if (!text) continue;
+  for (const cssVar of ownedVars) {
+    const decl = new RegExp(`${cssVar}\\s*:\\s*[^;]+;`, 'i');
+    if (decl.test(text)) problems.push(`${rel} re-declares ${cssVar}; tokens are declared once in globals.css`);
+  }
+}
+
+// 6. WCAG AA contrast for every text/surface pair in the canonical source.
 function luminance(hex) {
-  const h = hex.replace('#', '');
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
   const rgb = [0, 2, 4].map((i) => {
     const c = parseInt(h.slice(i, i + 2), 16) / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -242,8 +251,8 @@ function contrast(a, b) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
-for (const theme of ['dark', 'oled', 'light']) {
-  const t = themes[theme];
+for (const themeName of ['dark', 'oled', 'light']) {
+  const t = { ...themes.dark, ...(themes[themeName] ?? {}) };
   const pairs = [
     ['fg/bg', t.fg, t.bg],
     ['muted/bg', t.muted, t.bg],
@@ -251,18 +260,23 @@ for (const theme of ['dark', 'oled', 'light']) {
     ['dangerFg/bg', t.dangerFg, t.bg],
     ['warning/bg', t.warning, t.bg],
   ];
-  for (const [name, fg, bg] of pairs) {
+  for (const [label, fg, bg] of pairs) {
     if (typeof fg === 'string' && typeof bg === 'string' && contrast(fg, bg) < 4.5) {
-      problems.push(`${theme} ${name} contrast ${contrast(fg, bg).toFixed(2)} < 4.5 (${fg} on ${bg})`);
+      problems.push(`${themeName} ${label} contrast ${contrast(fg, bg).toFixed(2)} < 4.5 (${fg} on ${bg})`);
     }
   }
 }
+const darkBg = themes.dark.bg;
+const lightBg = themes.light.bg;
 for (const [name, p] of Object.entries(palettes)) {
   if (contrast(p.onAccent, p.accent) < 4.5) {
     problems.push(`${name} onAccent/accent contrast ${contrast(p.onAccent, p.accent).toFixed(2)} < 4.5`);
   }
-  if (contrast(p.accentText.light, themes.light.bg) < 4.5) {
-    problems.push(`${name} light accentText/bg contrast ${contrast(p.accentText.light, themes.light.bg).toFixed(2)} < 4.5`);
+  if (contrast(p.accentText, darkBg) < 4.5) {
+    problems.push(`${name} accentText/darkBg contrast ${contrast(p.accentText, darkBg).toFixed(2)} < 4.5`);
+  }
+  if (contrast(p.lightAccentText, lightBg) < 4.5) {
+    problems.push(`${name} lightAccentText/lightBg contrast ${contrast(p.lightAccentText, lightBg).toFixed(2)} < 4.5`);
   }
 }
 
@@ -272,4 +286,4 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-console.log('tokens:check OK — globals.css colour tokens match packages/design-tokens/src/colors.ts.');
+console.log('tokens:check OK — globals.css colour tokens match packages/design-tokens/src/kanzhe.ts.');

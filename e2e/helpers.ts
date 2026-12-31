@@ -5,9 +5,9 @@ import { expect, type Page } from '@playwright/test';
  * opens it, so every auth-flavoured spec has to start here.
  */
 /** The signed-out header entry point; covers the current label and older ones. */
-export const accountButtonName = /حساب کاربری و تنظیمات|ورود \/ ساخت حساب|Sign in \/ Sign up|^ورود$|^Sign in$/;
+export const accountButtonName = /ورود یا حساب کاربری|حساب کاربری و تنظیمات|ورود \/ ساخت حساب|Sign in \/ Sign up|^ورود$|^Sign in$/;
 
 export async function openAuth(page: Page): Promise<void> {
   await page.getByRole('button', { name: accountButtonName }).first().click();
-  await expect(page.locator('#auth-heading')).toBeVisible();
+  await expect(page.locator('#authModal')).toBeVisible();
 }

@@ -27,7 +27,7 @@ export default function MaintenancePage() {
   }, []);
 
   return (
-    <main id="main" className="jm-page" style={{ maxWidth: 640, margin: '10vh auto', padding: '0 20px' }}>
+    <div id="main" className="jm-page" style={{ maxWidth: 640, margin: '10vh auto', padding: '0 20px' }}>
       <section
         style={{
           background: 'var(--card)',
@@ -48,6 +48,6 @@ export default function MaintenancePage() {
           {tr('maintenanceRetry')}: {num(seconds)}s
         </p>
       </section>
-    </main>
+    </div>
   );
 }

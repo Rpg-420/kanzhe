@@ -9,11 +9,11 @@ import { LOCALE_COOKIE, resolveLocale, t } from '@kanzhe/core';
 export default async function NotFound() {
   const locale = resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
   return (
-    <main id="main" style={wrap}>
+    <div id="main" style={wrap}>
       <h1 style={title}>{t(locale, 'notFoundTitle')}</h1>
       <p style={{ color: 'var(--muted)', marginTop: 0 }}>{t(locale, 'notFoundBody')}</p>
       <Link href="/" style={ghost}>{t(locale, 'backToPlayer')}</Link>
-    </main>
+    </div>
   );
 }
 

@@ -31,11 +31,11 @@ export default async function ClipPage({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   const data = await loadClip(id);
   if (!data) {
-    return <main id="main" className="jm-page"><Link href="/" className="jm-ctl">بازگشت</Link><p style={{ marginTop: 14 }}>کلیپ پیدا نشد.</p></main>;
+    return <div id="main" className="jm-page"><Link href="/" className="jm-ctl">بازگشت</Link><p style={{ marginTop: 14 }}>کلیپ پیدا نشد.</p></div>;
   }
   const { track, clip } = data;
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">کلیپ ۱۵ثانیه‌ای</h1>
         <Link href={`/track/${track.id}`} className="jm-ctl">صفحهٔ کامل آهنگ</Link>
@@ -52,6 +52,6 @@ export default async function ClipPage({ params }: { params: Promise<{ id: strin
         </div>
       </section>
       <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>لینک مستقیم کلیپ: <span dir="ltr">https://kanzhe.ir/clip/{track.id}</span></p>
-    </main>
+    </div>
   );
 }

@@ -22,7 +22,7 @@ export default function InstallPage() {
   const { t } = useLocale();
 
   return (
-    <main id="main" style={{ maxWidth: 820, margin: '0 auto', padding: '32px 20px 72px' }}>
+    <div id="main" style={{ maxWidth: 820, margin: '0 auto', padding: '32px 20px 72px' }}>
       <h1 style={{ fontSize: 26, marginBottom: 6 }}>{t('installTitle')}</h1>
       <p style={{ color: 'var(--muted)', marginTop: 0 }}>
         {t('installIntro')}
@@ -70,7 +70,7 @@ export default function InstallPage() {
       <p style={{ color: 'var(--muted)', fontSize: 13 }}>
         {t('installFooter', { app: t('appName') })}
       </p>
-    </main>
+    </div>
   );
 }
 

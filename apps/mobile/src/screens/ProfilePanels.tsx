@@ -27,7 +27,7 @@ import { formatJalaliNumeric } from '@kanzhe/core';
 import type { Track } from '@kanzhe/core';
 import { authHeader } from '../api';
 import { absoluteUrl, apiUrl } from '../config';
-import { birthDateToInput, formatBirthDate, parseBirthDateInput } from '../profile-meta';
+import { birthDateToInput, parseBirthDateInput } from '../profile-meta';
 import { inputTextStyle, useAppLang } from '../i18n';
 import { normalizePersian } from '../persian';
 import { useAppTheme } from '../theme';

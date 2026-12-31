@@ -11,7 +11,7 @@ export default function CreditRolePage() {
   const role = params?.role ?? ''; const name = search?.get('name') ?? '';
   const { data, status, error, retry } = useResource<Res>(role && name ? `/credits/${encodeURIComponent(role)}?name=${encodeURIComponent(name)}&limit=200` : null);
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">{LABELS[role] ?? role}: {name}</h1>
         <Link href="/" className="jm-ctl">بازگشت</Link>
@@ -29,6 +29,6 @@ export default function CreditRolePage() {
           </ul>
         </>
       )}
-    </main>
+    </div>
   );
 }

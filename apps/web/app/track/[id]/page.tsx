@@ -101,7 +101,7 @@ export default function TrackPage() {
 
   if (!track) {
     return (
-      <main id="main" className="jm-page">
+      <div id="main" className="jm-page">
         <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         {status === 'loading'
           ? (
@@ -111,12 +111,12 @@ export default function TrackPage() {
             </div>
           )
           : <ResourceMessage status={status} error={error} retry={retry} />}
-      </main>
+      </div>
     );
   }
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -280,7 +280,7 @@ export default function TrackPage() {
       <div style={{ marginTop: 10 }}>
         <ReportButton targetType="track" targetId={track.id} />
       </div>
-    </main>
+    </div>
   );
 }
 

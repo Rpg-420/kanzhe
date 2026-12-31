@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hotUrlForObject } from './storage/serve';
 import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions, revokeApiKeys, banActive } from './auth';
-import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT , why } from './lib';
+import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT, why, pageOffset, MAX_PAGE_OFFSET } from './lib';
 import { normalizeFa, buildTrackSearchText, foldConsonants, trackSearchArms, wordFoldArm, rankSearchResults } from './lib/search-core';
 import { issueVerificationEmail } from './mail';
 import { normalizePersianName } from './persian-identity';
@@ -620,14 +620,14 @@ export async function registerRoutes(app: FastifyInstance) {
           q: { type: 'string', maxLength: 200 },
           ids: { type: 'string', maxLength: 4000 },
           limit: { type: 'integer', minimum: 1, maximum: 200 },
-          offset: { type: 'integer', minimum: 0 },
+          offset: { type: 'integer', minimum: 0, maximum: MAX_PAGE_OFFSET },
         },
       },
     },
   }, async (req, reply) => {
     const { q, ids, limit, offset } = (req.query ?? {}) as { q?: string; ids?: string; limit?: string | number; offset?: string | number };
     const take = Math.min(Math.max(Number(limit) || 100, 1), 200);
-    const skip = Math.max(Number(offset) || 0, 0);
+    const skip = pageOffset(offset);
     // One definition of "what a client may see of a Track" (lib.TRACK_PUBLIC_SELECT);
     // this list used to carry its own copy and drift from the other routes.
     const select = TRACK_PUBLIC_SELECT;
@@ -1134,7 +1134,7 @@ export async function registerRoutes(app: FastifyInstance) {
         properties: {
           q: { type: 'string', maxLength: 200 },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
-          offset: { type: 'integer', minimum: 0 },
+          offset: { type: 'integer', minimum: 0, maximum: MAX_PAGE_OFFSET },
           // 'popular' ranks by follows, then catalogue size: the home shelf used
           // the alphabetical default and showed the same twelve artists forever.
           sort: { type: 'string', enum: ['name', 'popular'] },
@@ -1144,7 +1144,7 @@ export async function registerRoutes(app: FastifyInstance) {
   }, async (req) => {
     const { q, limit, offset, sort } = (req.query ?? {}) as { q?: string; limit?: string | number; offset?: string | number; sort?: string };
     const take = Math.min(Math.max(Number(limit) || 20, 1), 100);
-    const skip = Math.max(Number(offset) || 0, 0);
+    const skip = pageOffset(offset);
     const raw = q?.trim();
     // Only artists that actually have something to play. Importing a source's
     // artist directory created ~950 rows with no track behind them, and a shelf
@@ -1325,7 +1325,7 @@ async function artistAlbums(artistId: string) {
     const { slug } = req.params as { slug: string };
     const { limit, offset, sort } = (req.query ?? {}) as { limit?: string | number; offset?: string | number; sort?: string };
     const take = Math.min(Math.max(Number(limit) || 60, 1), 100);
-    const skip = Math.max(Number(offset) || 0, 0);
+    const skip = pageOffset(offset);
     const orderBy = sort === 'title' ? { title: 'asc' as const } : { createdAt: 'desc' as const };
     const artist = await prisma.artist.findFirst({
       where: { OR: [{ slug }, { name: { equals: slug, mode: 'insensitive' } }] },
@@ -1361,7 +1361,7 @@ async function artistAlbums(artistId: string) {
     const { id } = req.params as { id: string };
     const { limit, offset, sort } = (req.query ?? {}) as { limit?: string | number; offset?: string | number; sort?: string };
     const take = Math.min(Math.max(Number(limit) || 60, 1), 100);
-    const skip = Math.max(Number(offset) || 0, 0);
+    const skip = pageOffset(offset);
     const orderBy = sort === 'title' ? { title: 'asc' as const } : { createdAt: 'desc' as const };
     const artist = await prisma.artist.findUnique({
       where: { id },

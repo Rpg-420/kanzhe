@@ -191,7 +191,7 @@ export default function PodcastsPage() {
   };
 
   return (
-    <main id="main" className="jm-page">
+    <div id="main" className="jm-page">
       <header className="jm-page-head">
         <div>
           <h1 className="jm-page-title">{tr('navPodcasts')}</h1>
@@ -327,7 +327,7 @@ export default function PodcastsPage() {
           </ul>
         </section>
       )}
-    </main>
+    </div>
   );
 }
 

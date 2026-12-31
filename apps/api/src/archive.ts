@@ -5,10 +5,10 @@
  * aggregated album views grouped by (albumTitle, artistName).
  */
 import type { FastifyInstance } from 'fastify';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { publicTracks } from './lib';
-import { foldConsonants, trackSearchArms, wordFoldArm } from './lib/search-core';
+import { foldConsonants, latinToPersian, normalizeFa, skeleton } from './lib/search-core';
 
 /** Truncate page arguments to integers before they reach Prisma take/skip. */
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
@@ -42,68 +42,59 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
       const yr = Number(q.year);
       if (Number.isInteger(yr) && yr > 1900 && yr < 2100) where.releaseYear = yr;
     }
-    if (q.search?.trim()) {
-      const term = q.search.trim();
-      const wordArm = wordFoldArm(term);
+    const term = q.search?.trim() ?? '';
+    const orderBy: Prisma.TrackOrderByWithRelationInput[] = q.sort === 'title'
+      ? [{ title: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }]
+      : [{ createdAt: 'desc' }, { id: 'asc' }];
+
+    // Match the same Persian, Finglish and word-fold tiers for IDs, totals and facets.
+    // Rank in Postgres so even very broad searches transfer only a single page.
+    const folded = foldConsonants(term);
+    const arms: Prisma.Sql[] = [];
+    if (term) {
+      const words = [...new Set(term.split(/\s+/).map(foldConsonants).filter((s) => s.length >= 2))].slice(0, 6);
+      const texts = new Set([normalizeFa(term), ...[skeleton(term), skeleton(latinToPersian(term))].filter((s) => s.length >= 3)]);
+      texts.delete('');
+      const pattern = `%${term}%`;
+      arms.push(Prisma.sql`title ILIKE ${pattern}`, Prisma.sql`"artistName" ILIKE ${pattern}`, Prisma.sql`"albumTitle" ILIKE ${pattern}`,
+        ...Array.from(texts, (s) => Prisma.sql`"searchText" LIKE ${`%${s}%`}`));
       where.OR = [
-        ...trackSearchArms(term),
-        ...(wordArm ? [wordArm] : []),
-        { albumTitle: { contains: term, mode: 'insensitive' } },
+        { title: { contains: term, mode: 'insensitive' } }, { artistName: { contains: term, mode: 'insensitive' } },
+        { albumTitle: { contains: term, mode: 'insensitive' } }, ...Array.from(texts, (contains) => ({ searchText: { contains } })),
       ];
+      if (folded.length >= 2) {
+        arms.push(Prisma.sql`"searchFold" LIKE ${`%${folded}%`}`);
+        where.OR.push({ searchFold: { contains: folded } });
+      }
+      if (words.length > 1) {
+        arms.push(Prisma.sql`(${Prisma.join(words.map((s) => Prisma.sql`"searchFold" LIKE ${`%${s}%`}`), ' AND ')})`);
+        where.OR.push({ AND: words.map((contains) => ({ searchFold: { contains } })) });
+      }
     }
 
-    const orderBy: Prisma.TrackOrderByWithRelationInput[] = q.sort === 'title'
-      ? [{ title: 'asc' }, { createdAt: 'desc' }]
-      : [{ createdAt: 'desc' }];
-
-    /**
-     * Relevance for one row against the typed term.
-     *
-     * The consonant-fold arm is deliberately permissive ("mn" matches 2k rows), so
-     * newest-first would bury "Moein" under unrelated tracks. Exact and prefix hits
-     * on the artist or the title score highest, plain substrings lower.
-     */
-    const scoreRow = (row: { title: string; artistName: string }): number => {
-      const term = (q.search ?? '').trim().toLowerCase();
-      if (!term) return 0;
-      const title = row.title.toLowerCase();
-      const artist = row.artistName.toLowerCase();
-      let score = 0;
-
-      // Literal hits first — they are the ones a listener meant.
-      if (artist === term) score += 60;
-      else if (artist.startsWith(term)) score += 45;
-      else if (artist.includes(term)) score += 30;
-      if (title === term) score += 55;
-      else if (title.startsWith(term)) score += 35;
-      else if (title.includes(term)) score += 20;
-
-      // Then the cross-script fold: a Persian query never matches the Latin
-      // spelling literally, but "معین" and "Moein" fold to the same "mn".
-      const termFold = foldConsonants(term);
-      if (termFold.length >= 2) {
-        const artistFold = foldConsonants(row.artistName);
-        const titleFold = foldConsonants(row.title);
-        if (artistFold === termFold) score += 50;
-        else if (artistFold.startsWith(termFold)) score += 35;
-        else if (artistFold.includes(termFold)) score += 25;
-        if (titleFold === termFold) score += 45;
-        else if (titleFold.startsWith(termFold)) score += 28;
-      }
-      return score;
-    };
-
-    // A search ranks a *candidate window*, not just the five rows the page needs:
-    // the fold arm is broad, so the relevant rows are scattered through the result
-    // set and would never reach page one if we only ranked what we fetched.
-    // Rank a stable superset (the first skip+take results), then slice the
-    // requested page. Applying skip *before* ranking made adjacent pages overlap
-    // or drop rows because each page ranked a different window.
-    const searching = Boolean(q.search?.trim());
-    const candidateTake = searching ? Math.min(2000, Math.max((skip + take) * 8, 400)) : take;
-
-    const [tracks, total, genreGroups, yearGroups, sourceGroups] = await Promise.all([
-      prisma.track.findMany({ where, orderBy, take: candidateTake, skip: searching ? 0 : skip }),
+    async function page() {
+      if (!term) return prisma.track.findMany({ where, orderBy, take, skip });
+      const pattern = `%${term}%`;
+      const ids = await prisma.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Track" WHERE NOT "hiddenFromPublic"
+        ${q.genre?.trim() ? Prisma.sql`AND genre ILIKE ${q.genre.trim()}` : Prisma.empty}
+        ${q.source?.trim() ? Prisma.sql`AND source ILIKE ${q.source.trim()}` : Prisma.empty}
+        ${where.releaseYear ? Prisma.sql`AND "releaseYear" = ${where.releaseYear}` : Prisma.empty}
+        AND (${Prisma.join(arms, ' OR ')})
+        ORDER BY CASE
+          WHEN lower("artistName") = lower(${term}) OR lower(title) = lower(${term}) THEN 6
+          WHEN "artistName" ILIKE ${term + '%'} OR title ILIKE ${term + '%'} THEN 5
+          WHEN "artistName" ILIKE ${pattern} OR title ILIKE ${pattern} THEN 4
+          WHEN "albumTitle" ILIKE ${pattern} THEN 3
+          WHEN ${folded.length >= 2} AND ("searchFold" LIKE ${'% ' + folded} OR "searchFold" LIKE ${folded + ' %'}) THEN 2
+          ELSE 1 END DESC, ${q.sort === 'title' ? Prisma.sql`title ASC,` : Prisma.empty} "createdAt" DESC, id ASC
+        LIMIT ${take} OFFSET ${skip}`;
+      const rows = await prisma.track.findMany({ where: { hiddenFromPublic: false, id: { in: ids.map((r) => r.id) } } });
+      const rank = new Map(ids.map(({ id }, i) => [id, i]));
+      return rows.sort((x, y) => rank.get(x.id)! - rank.get(y.id)!);
+    }
+    const [ranked, total, genreGroups, yearGroups, sourceGroups] = await Promise.all([
+      page(),
       prisma.track.count({ where }),
       prisma.track.groupBy({
         by: ['genre'],
@@ -121,16 +112,11 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
       }),
       prisma.track.groupBy({
         by: ['source'],
+        where: { ...where, source: undefined },
         _count: { id: true },
         orderBy: { _count: { id: 'desc' } },
       }),
     ]);
-
-    // Rank the page (not the whole result set — that stays a count): relevance
-    // first, then the order the query already produced.
-    const ranked = searching
-      ? [...tracks].sort((a, b) => scoreRow(b) - scoreRow(a)).slice(skip, skip + take)
-      : tracks;
 
     return {
       tracks: publicTracks(ranked),
@@ -189,7 +175,7 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
       _count: { id: true },
       _max: { coverUrl: true, releaseYear: true, createdAt: true, artistId: true },
       _sum: { duration: true },
-      orderBy: { _count: { id: 'desc' } },
+      orderBy: [{ _count: { id: 'desc' } }, { albumTitle: 'asc' }, { artistName: 'asc' }],
       take,
       skip,
     });

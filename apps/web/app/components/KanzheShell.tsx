@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { kanzhePalettes } from '@kanzhe/design-tokens';
 import { api } from '../api';
 import { openAuthModal, storageGet, storageRemove } from '../storage';
 import { clearPrivateServiceWorkerCaches } from '../sw-client';
@@ -47,12 +48,12 @@ interface FollowedArtist {
 const HIDDEN_PREFIXES = ['/embed', '/car', '/admin'];
 const SB_COMPACT_KEY = 'jm_sb_compact';
 const PALETTES: Array<{ id: WebPaletteId; color: string; label: string }> = [
-  { id: 'crimson', color: '#d93c4c', label: 'زرشکی' },
-  { id: 'amber', color: '#c98a32', label: 'کهربایی' },
-  { id: 'forest', color: '#2fa366', label: 'سبز جنگلی' },
-  { id: 'cobalt', color: '#4a7ab8', label: 'سرمه‌ای' },
-  { id: 'plum', color: '#9a5b7f', label: 'آلویی' },
-  { id: 'sand', color: '#b38867', label: 'خاکی' },
+  { id: 'crimson', color: kanzhePalettes.crimson.accent, label: 'زرشکی' },
+  { id: 'amber', color: kanzhePalettes.amber.accent, label: 'کهربایی' },
+  { id: 'forest', color: kanzhePalettes.forest.accent, label: 'سبز جنگلی' },
+  { id: 'cobalt', color: kanzhePalettes.cobalt.accent, label: 'سرمه‌ای' },
+  { id: 'plum', color: kanzhePalettes.plum.accent, label: 'آلویی' },
+  { id: 'sand', color: kanzhePalettes.sand.accent, label: 'خاکی' },
 ];
 
 export function KanzheShell({ children }: { children: React.ReactNode }) {
@@ -395,10 +396,10 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            <div className="sb-filters" role="tablist" aria-label="فیلتر کتابخانه">
-              <button type="button" className={`sb-chip${sbFilter === 'all' ? ' active' : ''}`} onClick={() => setSbFilter('all')}>همه</button>
-              <button type="button" className={`sb-chip${sbFilter === 'playlist' ? ' active' : ''}`} onClick={() => setSbFilter('playlist')}>پلی‌لیست</button>
-              <button type="button" className={`sb-chip${sbFilter === 'artist' ? ' active' : ''}`} onClick={() => setSbFilter('artist')}>هنرمند</button>
+            <div className="sb-filters" role="group" aria-label="فیلتر کتابخانه">
+              <button type="button" className={`sb-chip${sbFilter === 'all' ? ' active' : ''}`} aria-pressed={sbFilter === 'all'} onClick={() => setSbFilter('all')}>همه</button>
+              <button type="button" className={`sb-chip${sbFilter === 'playlist' ? ' active' : ''}`} aria-pressed={sbFilter === 'playlist'} onClick={() => setSbFilter('playlist')}>پلی‌لیست</button>
+              <button type="button" className={`sb-chip${sbFilter === 'artist' ? ' active' : ''}`} aria-pressed={sbFilter === 'artist'} onClick={() => setSbFilter('artist')}>هنرمند</button>
             </div>
 
             {sbFilter !== 'artist' && (
