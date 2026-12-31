@@ -15,7 +15,14 @@ const conf = JSON.parse(fs.readFileSync(confPath, 'utf8')) as {
 
 test('frontendDist points at a real directory', () => {
   const dist = path.resolve(path.dirname(confPath), conf.build.frontendDist);
-  assert.ok(fs.existsSync(dist), `missing frontend build output: ${dist}`);
+  assert.ok(fs.statSync(dist).isDirectory(), `missing frontend build output: ${dist}`);
+});
+
+test('the packaged entry offers Kanzhe without requiring a local dev server', () => {
+  const entry = path.resolve(path.dirname(confPath), conf.build.frontendDist, 'index.html');
+  const html = fs.readFileSync(entry, 'utf8');
+  assert.match(html, /<input[^>]+id="server"[^>]+value="https:\/\/kanzhe\.ir"/);
+  assert.doesNotMatch(html, /localhost:3100/);
 });
 
 test('beforeDevCommand resolves to the repository root', () => {

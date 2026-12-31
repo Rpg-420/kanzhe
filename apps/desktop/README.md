@@ -9,9 +9,9 @@ static export, so `frontendDist` cannot point at `.next`. A packaged build that
 hardcoded `http://localhost:3100` was unusable on any other machine.
 
 - **Dev:** `npm run tauri:dev` boots the web dev server (`:3100`) and opens the window.
-- **Packaged:** `npm run tauri:build` bundles the address screen; the user enters
-  their hosted URL (e.g. `https://music.example.com`). The choice is saved in
-  `localStorage` and can be changed at any time from the **Kanzhe Radio →
+- **Packaged:** `npm run tauri:build` bundles the address screen. Connect to
+  `https://kanzhe.ir` by default or enter a self-hosted URL. The choice is saved in
+  `localStorage` and can be changed at any time from the **Radio Kanzhe →
   تغییر آدرس سرور…** menu item. That native action navigates back to the bundled
   address editor with `?change=1`; edit mode suppresses the saved-address automatic
   redirect, so a stale or unreachable server cannot lock the user out of changing it.

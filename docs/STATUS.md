@@ -26,7 +26,7 @@ From the root `package.json` `workspaces` globs.
 | Path                     | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                                     |
 | ------------------------ | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | ------------------------------------------------------------------------------------------- |
 | `apps/api`               | `@kanzhe/api`           | 0.1.0   | yes  | yes    | yes        | 136        | `build`, `dev`, `restore`, `secrets:seal`, `start`, `test`, `test:integration`, `typecheck` |
-| `apps/desktop`           | `@kanzhe/desktop`       | 0.1.0   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                                 |
+| `apps/desktop`           | `@kanzhe/desktop`       | 0.1.1   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                                 |
 | `apps/mobile`            | `@kanzhe/mobile`        | 0.1.0   | yes  | yes    | no         | 7          | `android`, `ios`, `setup`, `start`, `test`, `typecheck`                                     |
 | `apps/web`               | `@kanzhe/web`           | 0.1.0   | no   | yes    | yes        | 7          | `build`, `dev`, `start`, `test`, `typecheck`                                                |
 | `packages/api-types`     | `@kanzhe/api-types`     | 0.1.0   | yes  | no     | no         | 0          | `build`, `generate`, `typecheck`                                                            |

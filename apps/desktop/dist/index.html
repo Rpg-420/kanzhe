@@ -21,35 +21,29 @@
         border: 1px solid #23282f; background: #14171c; color: #f2f4f8;
         font-family: inherit; font-size: 14px; direction: ltr; text-align: left;
       }
-      input:focus { outline: 2px solid #1db9a3; outline-offset: 1px; }
+      input:focus { outline: 2px solid #ff6484; outline-offset: 1px; }
       button {
         width: 100%; margin-top: 14px; padding: 12px 16px; border: 0;
-        border-radius: 10px; background: #1db9a3; color: #04211d;
+        border-radius: 10px; background: #ff6484; color: #18060b;
         font-family: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
       }
       button:hover { filter: brightness(1.08); }
-      .hint { margin-top: 12px; font-size: 12px; color: #6b7280; }
       .error { color: #e05565; font-size: 13px; margin-top: 10px; min-height: 18px; }
-      a { color: #1db9a3; }
     </style>
   </head>
   <body>
     <main>
       <h1>کانژه</h1>
       <p>
-        آدرس سرور کانژه را وارد کن. این آدرس فقط روی همین دستگاه ذخیره می‌شود و
+        به کانژه وصل شو یا آدرس سرور خودت را وارد کن. این آدرس فقط روی همین دستگاه ذخیره می‌شود و
         می‌توانی هر وقت از منوی برنامه عوضش کنی.
       </p>
       <form id="connect">
         <label for="server">آدرس سرور</label>
-        <input id="server" type="url" inputmode="url" placeholder="https://music.example.com" autocomplete="url" required />
+        <input id="server" type="url" inputmode="url" value="https://kanzhe.ir" autocomplete="url" required />
         <button type="submit">اتصال</button>
       </form>
       <div class="error" id="error" role="alert"></div>
-      <p class="hint">
-        برای اجرای محلی: <a href="http://localhost:3100">http://localhost:3100</a>
-        (اول <code>npm run dev:web</code> را اجرا کن).
-      </p>
     </main>
     <script>
       (function () {
@@ -60,7 +54,7 @@
         var searchParams = new URLSearchParams(window.location.search);
         var changing = searchParams.get('change') === '1';
         try { saved = localStorage.getItem(KEY) || ''; } catch (_) {}
-        input.value = saved || 'http://localhost:3100';
+        if (saved) input.value = saved;
         // Auto-connect only for a normal launch. The native "change server"
         // action navigates here with ?change=1 so a broken saved URL is editable.
         // Probe first: navigating straight to a dead server left a blank window

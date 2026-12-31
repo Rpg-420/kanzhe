@@ -1,6 +1,6 @@
 {
   "name": "@kanzhe/desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Kanzhe Radio desktop shell (Tauri v2) — wraps the web player",

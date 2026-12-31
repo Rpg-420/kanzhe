@@ -31,6 +31,12 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Check release tag against installer version
+        if: github.event_name == 'push'
+        run: |
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          test "$GITHUB_REF_NAME" = "desktop-v$version" || { echo "Expected desktop-v$version"; exit 1; }
+
       - name: Install workspace
         run: npm ci --no-audit --no-fund
 
@@ -61,12 +67,15 @@ jobs:
         include:
           - platform: ubuntu-22.04
             label: linux
+            installer: release/bundle/appimage/*.AppImage
             args: ''
           - platform: windows-latest
             label: windows
+            installer: release/bundle/msi/*.msi
             args: ''
           - platform: macos-latest
             label: macos
+            installer: universal-apple-darwin/release/bundle/dmg/*.dmg
             args: '--target universal-apple-darwin'
     steps:
       - uses: actions/checkout@v4
@@ -92,14 +101,14 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Build and attach to draft release (tag)
-        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
-          releaseName: 'Kanzhe Desktop ${{ github.ref_name }}'
+          releaseName: 'Radio Kanzhe Desktop ${{ github.ref_name }}'
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
@@ -116,6 +125,4 @@ jobs:
         with:
           name: desktop-${{ matrix.label }}
           if-no-files-found: error
-          path: |
-            apps/desktop/src-tauri/target/release/bundle/**/*
-            apps/desktop/src-tauri/target/*/release/bundle/**/*
+          path: apps/desktop/src-tauri/target/${{ matrix.installer }}
