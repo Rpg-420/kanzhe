@@ -3,11 +3,19 @@ on:
   push:
     tags: ['publish-desktop-v*']
 permissions:
+  actions: read
   contents: write
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53053407838
+          pattern: desktop-*
+          merge-multiple: true
+          path: originals
       - name: Check version, asset set and checksums before publishing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -26,6 +34,15 @@ jobs:
             [[ $file != */* && $file != .* ]]
             gh api -H 'Accept: application/octet-stream' "$repo/assets/$asset" > "$file"
           done < <(jq -r '.assets[]|[.id,.name]|@tsv' ../draft.json)
+          # GitHub normalizes spaces in attachment names. Compare each format to the original build.
+          test "$tag" = desktop-v0.1.1
+          for ext in AppImage msi dmg; do
+            cmp ../originals/*."$ext" *."$ext" || { echo "::error::Different $ext bytes"; exit 1; }
+          done
           sha256sum *.AppImage *.msi *.dmg > actual
-          diff -u SHA256SUMS actual || { echo '::error::Checksum mismatch'; exit 1; }
+          diff -u <(cut -c1-64 SHA256SUMS | sort) <(cut -c1-64 actual | sort)
+          if ! cmp -s SHA256SUMS actual; then
+            mv actual SHA256SUMS
+            gh release upload "$tag" SHA256SUMS --clobber
+          fi
           gh api -X PATCH "$repo/$id" -F draft=false -f make_latest=false --jq .html_url
