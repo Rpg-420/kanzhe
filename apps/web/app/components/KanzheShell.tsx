@@ -23,6 +23,7 @@ import {
   type WebPaletteId,
   type WebThemeMode,
 } from './WebThemePicker';
+import { WebFontPicker } from './WebFontPicker';
 
 interface MeUser {
   displayName: string;
@@ -478,6 +479,8 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
               />
             ))}
           </div>
+          <h4>فونت رابط</h4>
+          <WebFontPicker compact />
           <button type="button" className="studio-density" aria-pressed={dense} onClick={() => {
             setDense(!dense);
             storageSet('kanzhe.dense', dense ? 'no' : 'yes');

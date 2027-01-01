@@ -1,0 +1,56 @@
+/* Bundled Persian UI fonts — every file lives under public/fonts, so the app
+   never asks Google Fonts or a CDN for typography. Licences for each family
+   sit in public/fonts/licenses. The active family is chosen with
+   html[data-font], read from localStorage before the first paint. */
+
+/* IRANSans — default since 0.9.50 */
+@font-face{font-family:'IRANSans';src:url('/fonts/iransans/IRANSans-Light.woff2') format('woff2');font-weight:300;font-style:normal;font-display:swap}
+@font-face{font-family:'IRANSans';src:url('/fonts/iransans/IRANSans-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'IRANSans';src:url('/fonts/iransans/IRANSans-Medium.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:'IRANSans';src:url('/fonts/iransans/IRANSans-Bold.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'IRANSans';src:url('/fonts/iransans/IRANSans-Black.woff2') format('woff2');font-weight:900;font-style:normal;font-display:swap}
+
+/* IRANYekan */
+@font-face{font-family:'IRANYekan';src:url('/fonts/iranyekan/IRANYekan-Light.woff2') format('woff2');font-weight:300;font-style:normal;font-display:swap}
+@font-face{font-family:'IRANYekan';src:url('/fonts/iranyekan/IRANYekan-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'IRANYekan';src:url('/fonts/iranyekan/IRANYekan-Bold.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap}
+
+/* Vazirmatn (legacy option) */
+@font-face{font-family:'Vazirmatn';src:url('/fonts/vazirmatn/Vazirmatn-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Vazirmatn';src:url('/fonts/vazirmatn/Vazirmatn-Medium.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:'Vazirmatn';src:url('/fonts/vazirmatn/Vazirmatn-SemiBold.woff2') format('woff2');font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:'Vazirmatn';src:url('/fonts/vazirmatn/Vazirmatn-Bold.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'Vazirmatn';src:url('/fonts/vazirmatn/Vazirmatn-ExtraBold.woff2') format('woff2');font-weight:800;font-style:normal;font-display:swap}
+
+/* Sahel */
+@font-face{font-family:'Sahel';src:url('/fonts/sahel/Sahel-Light.woff2') format('woff2');font-weight:300;font-style:normal;font-display:swap}
+@font-face{font-family:'Sahel';src:url('/fonts/sahel/Sahel-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Sahel';src:url('/fonts/sahel/Sahel-SemiBold.woff2') format('woff2');font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:'Sahel';src:url('/fonts/sahel/Sahel-Bold.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'Sahel';src:url('/fonts/sahel/Sahel-Black.woff2') format('woff2');font-weight:900;font-style:normal;font-display:swap}
+
+/* Shabnam */
+@font-face{font-family:'Shabnam';src:url('/fonts/shabnam/Shabnam-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Shabnam';src:url('/fonts/shabnam/Shabnam-Medium.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:'Shabnam';src:url('/fonts/shabnam/Shabnam-Bold.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap}
+
+/* Estedad */
+@font-face{font-family:'Estedad';src:url('/fonts/estedad/Estedad-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Estedad';src:url('/fonts/estedad/Estedad-Medium.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:'Estedad';src:url('/fonts/estedad/Estedad-SemiBold.woff2') format('woff2');font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:'Estedad';src:url('/fonts/estedad/Estedad-Bold.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'Estedad';src:url('/fonts/estedad/Estedad-Black.woff2') format('woff2');font-weight:900;font-style:normal;font-display:swap}
+
+/* Gandom (single weight; the browser lightly emboldens for bold runs) */
+@font-face{font-family:'Gandom';src:url('/fonts/gandom/Gandom-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+
+:root {
+  --font-app: 'IRANSans', 'Segoe UI', Tahoma, system-ui, sans-serif;
+}
+html[data-font='iransans'] { --font-app: 'IRANSans', 'Segoe UI', Tahoma, system-ui, sans-serif; }
+html[data-font='iranyekan'] { --font-app: 'IRANYekan', 'Segoe UI', Tahoma, system-ui, sans-serif; }
+html[data-font='vazirmatn'] { --font-app: 'Vazirmatn', 'Segoe UI', Tahoma, system-ui, sans-serif; }
+html[data-font='sahel'] { --font-app: 'Sahel', 'Segoe UI', Tahoma, system-ui, sans-serif; }
+html[data-font='shabnam'] { --font-app: 'Shabnam', 'Segoe UI', Tahoma, system-ui, sans-serif; }
+html[data-font='estedad'] { --font-app: 'Estedad', 'Segoe UI', Tahoma, system-ui, sans-serif; }
+html[data-font='gandom'] { --font-app: 'Gandom', 'Segoe UI', Tahoma, system-ui, sans-serif; }

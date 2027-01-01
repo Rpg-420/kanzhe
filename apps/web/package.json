@@ -8,14 +8,13 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test app/server-api-base.test.ts app/karaoke/recorder.test.ts app/sleep-timer.test.ts app/admin/request-state.test.ts app/admin/track-edit-patch.test.ts app/offline-audio.test.ts app/sitemap-utils.test.ts"
+    "test": "node --import tsx --test app/server-api-base.test.ts app/karaoke/recorder.test.ts app/sleep-timer.test.ts app/admin/request-state.test.ts app/admin/track-edit-patch.test.ts app/offline-audio.test.ts app/sitemap-utils.test.ts app/web-fonts.test.ts"
   },
   "dependencies": {
     "@kanzhe/api-types": "*",
     "@kanzhe/core": "*",
     "@kanzhe/ui": "*",
     "next": "15.5.31",
-    "next-persian-fonts": "^1.5.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "@kanzhe/design-tokens": "*"

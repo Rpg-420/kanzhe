@@ -22,7 +22,9 @@ let fontPromise: Promise<ArrayBuffer | null> | null = null;
 
 async function readFont(): Promise<ArrayBuffer | null> {
   const candidates = [
+    path.join(process.cwd(), 'public', 'fonts', 'IRANSans-Bold.ttf'),
     path.join(process.cwd(), 'public', 'fonts', 'Vazirmatn-Bold.ttf'),
+    path.join(process.cwd(), 'apps', 'web', 'public', 'fonts', 'IRANSans-Bold.ttf'),
     path.join(process.cwd(), 'apps', 'web', 'public', 'fonts', 'Vazirmatn-Bold.ttf'),
   ];
   for (const candidate of candidates) {
@@ -146,7 +148,7 @@ const shell: React.CSSProperties = {
   background: 'linear-gradient(135deg, #07130f 0%, #0e2a22 55%, #123a2e 100%)',
   color: '#f2fbf7',
   direction: 'rtl',
-  fontFamily: 'Vazirmatn',
+  fontFamily: 'IRANSans',
 };
 
 function Brand() {
@@ -208,7 +210,7 @@ export default async function ArtistOpengraphImage({ params }: { params: Promise
     data ? <ArtistCard data={data} avatar={avatar} /> : <GenericCard />,
     {
       ...size,
-      fonts: font ? [{ name: 'Vazirmatn', data: font, weight: 700, style: 'normal' }] : undefined,
+      fonts: font ? [{ name: 'IRANSans', data: font, weight: 700, style: 'normal' }] : undefined,
       headers: { 'Cache-Control': CACHE },
     },
   );

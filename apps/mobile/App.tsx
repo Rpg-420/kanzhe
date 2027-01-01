@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { useFonts } from 'expo-font';
+import { loadAsync } from 'expo-font';
 import { PlayerEngine, type PlayerState, type Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl, isApiConfigured, loadRuntimeApiUrl, setStreamCdnUrl } from './src/config';
 import { audioCurrentTrackId, audioPlaying, audioPosition, nativeAudioAvailable } from './src/nativeAudio';
@@ -45,6 +45,8 @@ import { LOCALE, MOBILE_STRINGS } from './src/strings';
 import { s } from './src/styles';
 import { AppThemeProvider, theme, useAppTheme } from './src/theme';
 import { FONT, RADIUS } from './src/ui/tokens';
+import { DEFAULT_FONT_ID, fontAssetMap, type FontId } from './src/ui/fonts';
+import { loadAppSettings } from './src/settings-store';
 import { AppErrorBoundary } from './src/AppErrorBoundary';
 import { BrandSplash } from './src/BrandSplash';
 
@@ -61,7 +63,7 @@ try {
     // RTL direction without flipping the whole native layout: without it the second
     // line of a wrapped sentence is laid out LTR and lands on the wrong side.
     style: [
-      { fontFamily: 'Vazirmatn-Regular' },
+      { fontFamily: FONT.regular },
       LOCALE === 'fa' ? { writingDirection: 'rtl' as const } : null,
       TextWithDefaults.defaultProps?.style,
     ],
@@ -102,30 +104,32 @@ export default function App() {
   // the transport type has to be known before the first stream URL is built.
   useEffect(() => { bootstrapRTL(); void initNetworkType(); initEqualizer(); }, []);
 
-  /**
-   * Vazirmatn (SIL OFL) — the whole interface is set in it, including the Latin
-   * characters it carries, so a line that mixes "Remix 1405" with Persian keeps one
-   * rhythm. Rendering before the faces load would flash the system font and shift
-   * every layout, so the app waits for them.
-   */
-  // Metro resolves a font by walking the require graph, so these assets have to be
-  // static `require` calls — the one place in the app where that is the correct
-  // import style.
-  /* eslint-disable @typescript-eslint/no-require-imports */
-  const [fontsLoaded, fontError] = useFonts({
-    // The icon font is preloaded here with the text faces: `@expo/vector-icons`
-    // draws nothing until its own font is registered, and a release build that
-    // never registered it shipped a UI where every glyph (tab icons, play
-    // buttons, close crosses) was an empty box. Loading it up front with
-    // `useFonts` removes that dependency on the icon component's async mount.
-    ...Ionicons.font,
-    'Vazirmatn-Regular': require('./assets/fonts/Vazirmatn-Regular.ttf'),
-    'Vazirmatn-Medium': require('./assets/fonts/Vazirmatn-Medium.ttf'),
-    'Vazirmatn-SemiBold': require('./assets/fonts/Vazirmatn-SemiBold.ttf'),
-    'Vazirmatn-Bold': require('./assets/fonts/Vazirmatn-Bold.ttf'),
-    'Vazirmatn-ExtraBold': require('./assets/fonts/Vazirmatn-ExtraBold.ttf'),
-  });
-  /* eslint-enable @typescript-eslint/no-require-imports */
+  // The stored font choice is read once, then only that family is loaded under
+  // the canonical family keys (Kanzhe-Regular, ...). Loading before the first
+  // text frame prevents a flash of the wrong face; a family change takes effect
+  // on the next start, which SettingsModal states explicitly.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [fontsLoaded, setFontsLoaded] = useState(false);
+  const [fontError, setFontError] = useState<Error | null>(null);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const stored = await loadAppSettings();
+        const chosen: FontId = stored.fontFamily ?? DEFAULT_FONT_ID;
+        await loadAsync({
+          ...Ionicons.font,
+          ...fontAssetMap(chosen),
+        });
+        if (alive) { setFontsLoaded(true); }
+      } catch (err) {
+        if (alive) setFontError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        if (alive) setSettingsLoaded(true);
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
   const [fontFallback, setFontFallback] = useState(false);
   // The brand moment plays once per cold start, over the first real frame.
   const [splashGone, setSplashGone] = useState(false);
@@ -639,9 +643,10 @@ export default function App() {
   const queueActionRef = useRef(queueAction);
   queueActionRef.current = queueAction;
 
-  // A failed or slow font load must never leave the app blank: Vazirmatn is a
-  // refinement, not a prerequisite. Render immediately and let the faces swap in.
-  const fontsReady = Boolean(fontsLoaded) || Boolean(fontError) || fontFallback;
+  // A failed or slow font load must never leave the app blank: the typeface is a
+  // refinement, not a prerequisite. The timeout below renders the shell after
+  // 1.2s even if settings or font loading stalls.
+  const fontsReady = (settingsLoaded && (Boolean(fontsLoaded) || Boolean(fontError))) || fontFallback;
   if (!fontsReady) {
     return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
   }

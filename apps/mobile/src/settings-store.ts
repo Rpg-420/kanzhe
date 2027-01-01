@@ -2,6 +2,7 @@
  * Unified mobile app settings store persisted in SecureStore.
  */
 import * as SecureStore from 'expo-secure-store';
+import { DEFAULT_FONT_ID, isFontId, type FontId } from './ui/fonts';
 
 const SETTINGS_KEY = 'jm_app_settings_v1';
 
@@ -25,6 +26,8 @@ export interface AppSettings {
   eqEnabled: boolean;
   /** Per-band levels in millibels for the device's own bands; null = flat. */
   eqLevels: number[] | null;
+  /** Interface font family; applied on next app start (loaded under canonical keys). */
+  fontFamily: FontId;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -40,6 +43,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   kidPin: null,
   eqEnabled: false,
   eqLevels: null,
+  fontFamily: DEFAULT_FONT_ID,
 };
 
 let cached: AppSettings = { ...DEFAULT_APP_SETTINGS };
@@ -60,6 +64,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
       cached = { ...DEFAULT_APP_SETTINGS, ...parsed };
+      if (!isFontId(cached.fontFamily)) cached.fontFamily = DEFAULT_FONT_ID;
     }
   } catch { /* ignore */ }
   return cached;

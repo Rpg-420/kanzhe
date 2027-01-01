@@ -134,7 +134,7 @@ html, body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font-family: var(--font-vazirmatn-variable), 'Segoe UI', Tahoma, sans-serif;
+  font-family: var(--font-app);
   font-feature-settings: "ss01", "tnum";
   -webkit-font-smoothing: antialiased;
 }
@@ -4112,5 +4112,110 @@ html[data-boot='skip'] .jm-boot {
     transition: none;
     /* No fade under reduced motion; the failsafe still clears the overlay on time. */
     animation-duration: 0ms;
+  }
+}
+
+/* ── Font picker (appearance popover + settings) ─────────────────────── */
+.jm-font-picker {
+  display: grid;
+  gap: 8px;
+}
+.jm-font-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.jm-font-picker-compact .jm-font-options {
+  gap: 4px;
+}
+.jm-font-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  text-align: start;
+  font-family: inherit;
+}
+.jm-font-option:hover {
+  border-color: var(--border-strong);
+}
+.jm-font-option[data-active='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.jm-font-option-name {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.jm-font-option-en {
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.jm-font-preview {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: var(--card);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.jm-font-preview-fa {
+  font-size: 15px;
+}
+.jm-font-preview-en {
+  font-size: 12px;
+  color: var(--muted);
+}
+.jm-font-reset {
+  align-self: start;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.jm-font-reset:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+.jm-font-reset:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.jm-theme-font {
+  display: grid;
+  gap: 8px;
+}
+.jm-theme-font-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+/* The appearance popover holds theme, palette and font controls: keep it
+   scrollable on short viewports instead of clipping the font list. */
+.theme-popover {
+  max-height: calc(100dvh - 84px);
+  overflow-y: auto;
+}
+@media (max-width: 520px) {
+  .jm-font-options {
+    grid-template-columns: 1fr;
   }
 }

@@ -6,7 +6,7 @@
  * the server version endpoint, or the download list — nothing is decorative.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { BackHandler, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import { apiUrl } from '../config';
 import { listDirectDownloads } from '../direct-downloads';
@@ -35,6 +35,7 @@ import {
   Toggle,
 } from '../ui/proto';
 import { FONT, GUTTER, safeBottomInset, safeTopInset } from '../ui/tokens';
+import { DEFAULT_FONT_ID, FONT_FAMILIES, FONT_IDS, isFontId, type FontId } from '../ui/fonts';
 import { APP_VERSION_CODE, APP_VERSION_NAME } from '../version';
 
 export interface SettingsModalProps {
@@ -83,8 +84,14 @@ export function SettingsModal({
   const [oldKidPinInput, setOldKidPinInput] = useState('');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateUrl, setUpdateUrl] = useState<string | null>(null);
+  const [fontNotice, setFontNotice] = useState(false);
   const CURRENT_ANDROID_VERSION_CODE = APP_VERSION_CODE;
   const CURRENT_ANDROID_VERSION_NAME = APP_VERSION_NAME;
+
+  const selectedFont: FontId = isFontId(settings.fontFamily) ? settings.fontFamily : DEFAULT_FONT_ID;
+  // The sheet never loads extra faces: doing that crashed Android 11 inside
+  // HarfBuzz (SIGBUS) while laying out the chip row. Names render in the face
+  // that is actually loaded, and the sample below shows the live face too.
 
   const changeKidPin = async (next: string | null) => {
     if (settings.kidPin) {
@@ -442,6 +449,79 @@ export function SettingsModal({
                 </View>
               </View>
 
+              <View style={{ paddingHorizontal: 14, paddingVertical: 11, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border }}>
+                <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 10 }}>
+                  <Ionicons name="text-outline" size={17} color={theme.muted} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: theme.fg, fontFamily: FONT.medium, fontSize: 12.5, textAlign: alignStart }}>
+                      {t('فونت رابط', 'Interface font')}
+                    </Text>
+                    <Text style={{ color: theme.muted, fontFamily: FONT.regular, fontSize: 10, lineHeight: 16, textAlign: alignStart }}>
+                      {t('پس از انتخاب، برای اعمال کامل اپ را یک‌بار ببندید و دوباره باز کنید', 'After choosing, close and reopen the app once to apply it everywhere')}
+                    </Text>
+                  </View>
+                </View>
+                <View style={{ flexDirection: rowDir, flexWrap: 'wrap', gap: 6 }}>
+                  {FONT_IDS.map((id) => {
+                    const fam = FONT_FAMILIES[id];
+                    const active = selectedFont === id;
+                    return (
+                      <Pressable
+                        key={id}
+                        onPress={() => { void updateAppSettings({ fontFamily: id }); setFontNotice(true); }}
+                        accessibilityRole="radio"
+                        accessibilityLabel={fa ? fam.fa : fam.en}
+                        accessibilityState={{ selected: active }}
+                        style={({ pressed }) => ({
+                          minHeight: 40,
+                          flexDirection: rowDir,
+                          alignItems: 'center',
+                          gap: 6,
+                          paddingHorizontal: 11,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: active ? theme.accent : theme.border,
+                          backgroundColor: active ? theme.accentSoft : theme.card,
+                          opacity: pressed ? 0.75 : 1,
+                        })}
+                      >
+                        <Text style={{ fontFamily: FONT.regular, fontSize: 11.5, color: active ? theme.accent : theme.fg }}>
+                          {fa ? fam.fa : fam.en}
+                        </Text>
+                        <Text style={{ fontFamily: FONT.regular, fontSize: 9, color: theme.muted }}>
+                          {fa ? fam.en : fam.fa}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <View style={{ padding: 10, borderRadius: 12, borderWidth: 1, borderStyle: 'dashed', borderColor: theme.border, backgroundColor: theme.card, gap: 2 }}>
+                  <Text style={{ fontFamily: FONT.medium, fontSize: 15, color: theme.fg, textAlign: alignStart }}>
+                    {t('کانژه، صدای موسیقی ایران ۱۴۰۵', 'Kanzhe, the sound of Iranian music 1405')}
+                  </Text>
+                  <Text style={{ fontFamily: FONT.regular, fontSize: 11.5, color: theme.muted, textAlign: alignStart }}>
+                    Kanzhe Radio 2026 · 128 kbps
+                  </Text>
+                </View>
+                <View style={{ flexDirection: rowDir, gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <ActionBtn
+                    variant="ghost"
+                    small
+                    label={t('بازگشت به پیش‌فرض (ایران‌سنس)', 'Reset to default (IRANSans)')}
+                    onPress={() => { void updateAppSettings({ fontFamily: DEFAULT_FONT_ID }); setFontNotice(true); }}
+                  />
+                  {fontNotice ? (
+                    <>
+                      <Text style={{ flex: 1, minWidth: 120, color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 17, textAlign: alignStart }}>
+                        {t('انتخاب ذخیره شد. برای اعمال کامل، اپ را ببندید و دوباره باز کنید.', 'Choice saved. Close and reopen the app to apply it fully.')}
+                      </Text>
+                      {Platform.OS === 'android' ? (
+                        <ActionBtn variant="text" small label={t('بستن اپ', 'Close app')} onPress={() => BackHandler.exitApp()} />
+                      ) : null}
+                    </>
+                  ) : null}
+                </View>
+              </View>
               <View style={{ paddingHorizontal: 14, paddingVertical: 11, gap: 8 }}>
                 <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 10 }}>
                   <Ionicons name="language-outline" size={17} color={theme.muted} />

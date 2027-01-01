@@ -10,7 +10,9 @@ let fontPromise: Promise<ArrayBuffer | null> | null = null;
 
 async function readFont(): Promise<ArrayBuffer | null> {
   const candidates = [
+    path.join(process.cwd(), 'public', 'fonts', 'IRANSans-Bold.ttf'),
     path.join(process.cwd(), 'public', 'fonts', 'Vazirmatn-Bold.ttf'),
+    path.join(process.cwd(), 'apps', 'web', 'public', 'fonts', 'IRANSans-Bold.ttf'),
     path.join(process.cwd(), 'apps', 'web', 'public', 'fonts', 'Vazirmatn-Bold.ttf'),
   ];
   for (const candidate of candidates) {
@@ -56,7 +58,7 @@ export default async function Image() {
     ),
     {
       ...size,
-      ...(font ? { fonts: [{ name: 'Vazirmatn', data: font, weight: 700, style: 'normal' as const }] } : {}),
+      ...(font ? { fonts: [{ name: 'IRANSans', data: font, weight: 700, style: 'normal' as const }] } : {}),
     },
   );
 }

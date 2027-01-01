@@ -5,20 +5,18 @@
  * Colours live in `theme.ts` (they change with mode + palette); everything here is
  * mode-independent geometry and typography.
  *
- * Type is Vazirmatn (SIL OFL) — a Persian UI face with a matching Latin set, so a
- * mixed line like "Remix 1405 — ریمیکس" keeps one rhythm instead of two.
+ * Type families are bundled Persian faces (default IRANSans since 0.9.50). The
+ * selected family is loaded under the canonical names below (see src/ui/fonts.ts),
+ * so every StyleSheet built with FONT renders the chosen face.
  */
 
 import { Platform, StatusBar } from 'react-native';
 
-/** Registered family names (see App.tsx `useFonts`). */
-export const FONT = {
-  regular: 'Vazirmatn-Regular',
-  medium: 'Vazirmatn-Medium',
-  semi: 'Vazirmatn-SemiBold',
-  bold: 'Vazirmatn-Bold',
-  black: 'Vazirmatn-ExtraBold',
-} as const;
+// Registered family names used by the app; App.tsx maps the selected family to
+// these keys at startup (see src/ui/fonts.ts).
+import { CANONICAL_FONT_KEYS } from './fonts';
+
+export const FONT = CANONICAL_FONT_KEYS;
 
 /**
  * Persian needs more leading than Latin: the ascenders and the dots sit above the

@@ -1,9 +1,6 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { cookies, headers } from 'next/headers';
-// Bundled Vazirmatn (next/font/local): the build never reaches out to Google,
-// so it also works on restricted networks and in offline CI/Docker builds.
-import { vazirmatnVariable } from 'next-persian-fonts/vazirmatn-variable';
 import {
   dir,
   LOCALE_COOKIE,
@@ -23,6 +20,7 @@ import { BrandingProvider } from './components/BrandingProvider';
 import { ImageFallback } from './components/ImageFallback';
 import { KanzheShell } from './components/KanzheShell';
 import { IosInstallBanner } from './components/IosInstallBanner';
+import './fonts.css';
 import './globals.css';
 import './kanzhe.css';
 import './kanzhe-pro.css';
@@ -118,7 +116,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // which is intentional and must not surface as a hydration error.
   return (
     <html lang={localeTag(locale)} dir={dir(locale)} suppressHydrationWarning>
-      <body className={vazirmatnVariable.variable}>
+      <body>
+        {/* Apply the stored UI font before first paint so a reload never flashes the default face. */}
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: "try{var f=localStorage.getItem('jm_web_font');var ok=['iransans','iranyekan','vazirmatn','sahel','shabnam','estedad','gandom'];if(ok.indexOf(f)<0)f='iransans';document.documentElement.setAttribute('data-font',f)}catch(e){}" }} />
         {/* Brand beat for the first entry of a session. The script runs before the
             overlay is parsed, so returning visitors and framed embeds never see a flash. */}
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var seen=false;try{seen=sessionStorage.getItem('jm_boot_seen')==='1'}catch(e){}if(seen||window.top!==window.self){document.documentElement.setAttribute('data-boot','skip')}else{try{sessionStorage.setItem('jm_boot_seen','1')}catch(e){}setTimeout(function(){if(document.querySelector('.jm-boot'))document.documentElement.setAttribute('data-boot','skip')},3000)}}catch(e){}` }} />

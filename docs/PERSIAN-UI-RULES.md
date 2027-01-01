@@ -35,7 +35,7 @@
 
 ## ۲. تایپوگرافی
 
-- فونت پروژه Vazirmatn است؛ Inter/Roboto/system-ui تنها ممنوع.
+- فونت پیش‌فرض پروژه **IRANSans** است (از ۰٫۹٫۵۰) و کاربر می‌تواند از «ظاهر» بین IRANYekan، Vazirmatn، Sahel، Shabnam، Estedad و Gandom انتخاب کند؛ Inter/Roboto/system-ui تنها ممنوع. در CSS همیشه از `var(--font-app)` استفاده کن.
 - `letter-spacing: 0` برای فارسی؛ هیچ `uppercase` و `tracking-*` — این‌ها حروف را
   از هم جدا می‌کنند.
 - متن بدنه ۱.۷–۱.۹ ارتفاع خط، تیترها ≥ ۱.۲، دکمه/برچسب ~۱.۵.

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { kanzhePalettes, legacyPaletteMap } from '@kanzhe/design-tokens';
 import { useLocale } from '../i18n';
+import { WebFontPicker } from './WebFontPicker';
 
 export type WebThemeMode = 'dark' | 'oled' | 'light';
 export type WebPaletteId = 'crimson' | 'amber' | 'forest' | 'cobalt' | 'plum' | 'sand';
@@ -150,6 +151,10 @@ export function WebThemePicker() {
             style={{ background: p.color }}
           />
         ))}
+      </div>
+      <div className="jm-theme-font">
+        <span className="jm-theme-font-label">{locale === 'fa' ? 'فونت رابط' : 'Interface font'}</span>
+        <WebFontPicker />
       </div>
     </div>
   );
