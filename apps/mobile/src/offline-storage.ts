@@ -31,3 +31,24 @@ export function storageRatio(usedBytes: number, freeBytes: number | null): numbe
   if (total <= 0) return 0;
   return Math.min(100, Math.max(0, (used / total) * 100));
 }
+
+
+/** Bounded fan-out for filesystem calls: large pin libraries must not launch
+ * hundreds of native stat calls in the same tick. */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  const workers = Math.max(1, Math.min(Math.floor(limit), items.length));
+  let next = 0;
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await task(items[index], index);
+    }
+  }));
+  return results;
+}

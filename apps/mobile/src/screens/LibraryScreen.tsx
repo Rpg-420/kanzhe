@@ -15,7 +15,7 @@ import {
 import { inputTextStyle, useAppLang } from '../i18n';
 import { OfflinePanel } from '../OfflinePanel';
 import { getAppSettings } from '../settings-store';
-import { splitStorage, storageRatio, sumOfflineBytes } from '../offline-storage';
+import { mapWithConcurrency, splitStorage, storageRatio, sumOfflineBytes } from '../offline-storage';
 import { useAppTheme, type Theme } from '../theme';
 import { EmptyState, Skeleton } from '../ui';
 import {
@@ -319,12 +319,12 @@ export function LibraryScreen({
   // instead of reporting only direct downloads as if pins were free.
   useEffect(() => {
     let active = true;
-    void Promise.all(pins.map(async (pin) => {
+    void mapWithConcurrency(pins, 6, async (pin) => {
       try {
         const info = await FileSystem.getInfoAsync(pin.uri);
         return info.exists && 'size' in info && typeof info.size === 'number' ? info.size : 0;
       } catch { return 0; }
-    })).then((sizes) => {
+    }).then((sizes) => {
       if (active) setPinBytes(sizes.reduce((sum, value) => sum + value, 0));
     });
     void FileSystem.getFreeDiskStorageAsync().then((free) => {
@@ -756,6 +756,7 @@ export function LibraryScreen({
               <Text style={[styles.storageSub, { textAlign: alignStart }]}>
                 {lang === 'fa' ? 'آفلاین واقعی روی این دستگاه' : 'actual offline data on this device'}
                 {freeSize ? ` · ${lang === 'fa' ? 'فضای آزاد' : 'free'}: ${num(String(freeSize.value))} ${sizeUnit(freeSize.unit)}` : ''}
+                {freeSize ? ` · ${num(storagePct.toFixed(storagePct < 1 ? 1 : 0))}٪ ${lang === 'fa' ? 'از فضای قابل استفاده' : 'of writable space'}` : ''}
               </Text>
             </View>
             <View style={styles.barTrack}>
