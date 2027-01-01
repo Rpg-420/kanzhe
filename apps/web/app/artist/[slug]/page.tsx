@@ -1,5 +1,6 @@
 'use client';
 
+import studio from '../../catalog-studio.module.css';
 /**
  * Artist page — avatar, all tracks, follow button, inline play, sorting & pagination.
  *
@@ -179,10 +180,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
         </span>
       </div>
       {data && (
-        <header
-          className="jm-hero jm-liquid-glass"
-          style={{ ...hero, marginTop: 14 }}
-        >
+        <header className={`jm-hero jm-liquid-glass ${studio.artist}`}>
           {(data.artist.bannerUrl || data.artist.avatarUrl) && (
             <div
               className="jm-hero-blur-bg"
@@ -190,10 +188,10 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
             />
           )}
           {/* Arbitrary avatar hosts; `unoptimized` keeps the original URL. */}
-          <Image src={data.artist.avatarUrl ?? '/icon.svg'} alt="" width={104} height={104} unoptimized loading="lazy" style={{ position: 'relative', zIndex: 1, borderRadius: 20, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 14px 36px rgba(0,0,0,0.45)' }} />
-          <div style={{ position: 'relative', zIndex: 1 }}>
-            <h1 style={{ margin: 0, fontSize: 30, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span>{data.artist.name}</span>
+          <Image src={data.artist.avatarUrl ?? '/icon.svg'} alt="" width={196} height={196} unoptimized />
+          <div>
+            <h1>
+              <bdi>{data.artist.name}</bdi>
               {data.artist.verified && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, background: 'var(--accent)', color: 'var(--on-accent)', padding: '2px 8px', borderRadius: 999 }}>
                   <IconCheck size={12} /> {tr('artistVerified')}
@@ -205,7 +203,10 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
                 {data.artist.bio}
               </p>
             )}
-            <p style={{ color: 'var(--muted)', margin: '6px 0' }}>{tr('artistTrackCount', { n: num(totalCount) })}</p>
+            <p className={studio.facts}>
+              {tr('artistTrackCount', { n: num(totalCount) })}
+              {artistAlbums.length > 0 && <a href="#discography">{tr('albumsCount', { n: num(artistAlbums.length) })}</a>}
+            </p>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
               <button
                 onClick={playAll}
@@ -230,117 +231,119 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
 
       {data && (
         <>
-          {artistAlbums.length > 0 && (
-            <section style={{ ...surface, marginBottom: 20 }}>
-              <div className="jm-section-head">
-                <h2>{tr('topNavAlbums')}</h2>
-                <span className="jm-section-count">{tr('albumsCount', { n: num(artistAlbums.length) })}</span>
+          <div className={studio.discography}>
+            <section>
+              <div className="jm-tbar">
+                <span className="jm-tbar-label">{tr('archiveSortLabel')}</span>
+                <button
+                  type="button"
+                  onClick={() => setSort('recent')}
+                  aria-pressed={sort === 'recent'}
+                  className="jm-chip"
+                >
+                  {tr('sortRecent')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSort('title')}
+                  aria-pressed={sort === 'title'}
+                  className="jm-chip"
+                >
+                  {tr('sortTitle')}
+                </button>
+                <span className="jm-tbar-spacer" />
+                <span className="jm-tbar-label">{tr('artistTrackCount', { n: num(allTracks.length) })}</span>
               </div>
-              <div className="jm-rail-scroll">
-                {artistAlbums.map((alb) => (
-                  <Link
-                    key={alb.title}
-                    href={`/album?title=${encodeURIComponent(alb.title)}&artist=${encodeURIComponent(data.artist.name)}`}
-                    className="jm-magic-card"
-                    style={{ minWidth: 146, maxWidth: 146, textDecoration: 'none', color: 'inherit' }}
-                  >
-                    <Image
-                      src={alb.coverUrl ?? '/icon.svg'}
-                      alt=""
-                      width={130}
-                      height={130}
-                      unoptimized
-                      style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }}
-                    />
-                    <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4, maxWidth: 130, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {alb.title}
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                      {tr('albumsTrackCount', { n: num(alb.count) })}{alb.releaseYear ? ` · ${num(alb.releaseYear)}` : ''}
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
-          )}
 
-          <div className="jm-tbar">
-            <span className="jm-tbar-label">{tr('archiveSortLabel')}</span>
-            <button
-              type="button"
-              onClick={() => setSort('recent')}
-              aria-pressed={sort === 'recent'}
-              className="jm-chip"
-            >
-              {tr('sortRecent')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSort('title')}
-              aria-pressed={sort === 'title'}
-              className="jm-chip"
-            >
-              {tr('sortTitle')}
-            </button>
-            <span className="jm-tbar-spacer" />
-            <span className="jm-tbar-label">{tr('artistTrackCount', { n: num(allTracks.length) })}</span>
-          </div>
+              <ul className="jm-list">
+                {allTracks.map((track) => {
+                  const active = currentId === track.id;
+                  return (
+                    <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
+                      <Image
+                        src={track.coverUrl ?? '/icon.svg'}
+                        alt=""
+                        width={44}
+                        height={44}
+                        unoptimized
+                        loading="lazy"
+                        className="jm-row-art"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => play(track)}
+                        aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
+                        style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}
+                      >
+                        <span className="jm-row-title">
+                          <span>{track.title}</span>
+                          {active && <EqualizerBars active={player.state.playing} />}
+                        </span>
+                        <span className="jm-row-sub">
+                          {track.albumTitle ? `${track.albumTitle} · ` : ''}
+                          {num(track.qualityBitrate)} kbps
+                          {track.duration ? <> · <span dir="ltr">{formatDuration(track.duration, locale)}</span></> : ''}
+                        </span>
+                      </button>
+                      <span className="jm-row-actions">
+                        <button
+                          type="button"
+                          className="jm-ctl jm-ctl-icon jm-desktop-only"
+                          aria-label={`${tr('queueAddAction')}: ${track.title}`}
+                          onClick={() => player.enqueue(track)}
+                        >
+                          <IconList size={16} />
+                        </button>
+                        <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">{tr('archiveDetails')}</Link>
+                      </span>
+                    </li>
+                  );
+                })}
+                {allTracks.length === 0 && <li className="jm-row" style={{ color: 'var(--muted)' }}>{tr('artistNoTracks')}</li>}
+              </ul>
 
-          <ul className="jm-list">
-            {allTracks.map((track) => {
-              const active = currentId === track.id;
-              return (
-                <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
-                  <Image
-                    src={track.coverUrl ?? '/icon.svg'}
-                    alt=""
-                    width={44}
-                    height={44}
-                    unoptimized
-                    loading="lazy"
-                    className="jm-row-art"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => play(track)}
-                    aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
-                    style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}
-                  >
-                    <span className="jm-row-title">
-                      <span>{track.title}</span>
-                      {active && <EqualizerBars active={player.state.playing} />}
-                    </span>
-                    <span className="jm-row-sub">
-                      {track.albumTitle ? `${track.albumTitle} · ` : ''}
-                      {num(track.qualityBitrate)} kbps
-                      {track.duration ? <> · <span dir="ltr">{formatDuration(track.duration, locale)}</span></> : ''}
-                    </span>
+              {totalCount > allTracks.length && (
+                <div style={{ display: 'flex', justifyContent: 'center', marginTop: 20 }}>
+                  <button onClick={loadMore} disabled={loadingMore} style={btnGhost}>
+                    {loadingMore ? '…' : tr('loadMore')}
                   </button>
-                  <span className="jm-row-actions">
-                    <button
-                      type="button"
-                      className="jm-ctl jm-ctl-icon jm-desktop-only"
-                      aria-label={`${tr('queueAddAction')}: ${track.title}`}
-                      onClick={() => player.enqueue(track)}
+                </div>
+              )}
+            </section>
+            {artistAlbums.length > 0 && (
+              <section id="discography" className={studio.discs}>
+                <div className="jm-section-head">
+                  <h2>{tr('topNavAlbums')}</h2>
+                  <span className="jm-section-count">{tr('albumsCount', { n: num(artistAlbums.length) })}</span>
+                </div>
+                <div className="jm-rail-scroll">
+                  {artistAlbums.map((alb) => (
+                    <Link
+                      key={alb.title}
+                      href={`/album?title=${encodeURIComponent(alb.title)}&artist=${encodeURIComponent(data.artist.name)}`}
+                      className="jm-magic-card"
+                      style={{ minWidth: 146, maxWidth: 146, textDecoration: 'none', color: 'inherit' }}
                     >
-                      <IconList size={16} />
-                    </button>
-                    <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">{tr('archiveDetails')}</Link>
-                  </span>
-                </li>
-              );
-            })}
-            {allTracks.length === 0 && <li className="jm-row" style={{ color: 'var(--muted)' }}>{tr('artistNoTracks')}</li>}
-          </ul>
-
-          {totalCount > allTracks.length && (
-            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 20 }}>
-              <button onClick={loadMore} disabled={loadingMore} style={btnGhost}>
-                {loadingMore ? '…' : tr('loadMore')}
-              </button>
-            </div>
-          )}
-
+                      <Image
+                        src={alb.coverUrl ?? '/icon.svg'}
+                        alt=""
+                        width={130}
+                        height={130}
+                        unoptimized
+                        style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }}
+                      />
+                      <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4, maxWidth: 130, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {alb.title}
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        {tr('albumsTrackCount', { n: num(alb.count) })}{alb.releaseYear ? ` · ${num(alb.releaseYear)}` : ''}
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
+        </div>
           {data.similarArtists && data.similarArtists.length > 0 && (
             <section style={{ ...surface, marginTop: 28 }}>
               <h2 style={{ fontSize: 16, margin: '0 0 12px' }}>{tr('artistSimilar')}</h2>
@@ -383,7 +386,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   );
 }
 
-const hero: React.CSSProperties = { display: 'flex', gap: 18, alignItems: 'center', margin: '18px 0 24px' };
+
 const btn: React.CSSProperties = { ...btnSolid, padding: '8px 18px' };
 const btnGhost: React.CSSProperties = { ...btnGhostToken, padding: '7px 14px' };
 const msgStyle: React.CSSProperties = { ...surface, color: 'var(--accent-text)', padding: '8px 14px' };

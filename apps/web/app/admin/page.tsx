@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useLocale } from '../i18n';
-import { IconImage, IconStethoscope } from '../components/Icons';
+import { IconActivity, IconImage, IconStethoscope } from '../components/Icons';
 import { useResource } from '../use-resource';
 import { ResourceMessage } from '../resource-state';
 import { useAdmin } from './admin-context';
@@ -60,7 +60,7 @@ const sizeWords = (n: number, tr: ReturnType<typeof useLocale>['t']): { value: n
 };
 
 export default function AdminOverviewPage() {
-  const { t: tr, num, dateTime } = useLocale();
+  const { t: tr, num, dateTime, locale } = useLocale();
   const { canRead, canWrite, readableModules } = useAdmin();
   const [healthMsg, setHealthMsg] = useState('');
   const [healthTone, setHealthTone] = useState<'ok' | 'error'>('ok');
@@ -84,7 +84,8 @@ export default function AdminOverviewPage() {
   const sysHealth = useResource<SystemHealth>(canRead('analytics') ? '/admin/system-health' : null);
   const recentAudit = useResource<{ entries?: AuditRow[] }>(canRead('audit') ? '/admin/audit?limit=8' : null);
 
-  const loads = [jobs, downloads, dead, quarantine, dups, alertsRes];
+  const loads = [alertsRes, ...(canJobs ? [jobs] : []), ...(canRead('downloads') ? [downloads] : []),
+    ...(canRead('webhooks') ? [dead] : []), ...(canTracks ? [quarantine, dups] : [])];
   // Each counter is only trusted when its own source answered; a failed request
   // must read as "unknown" instead of a confident zero.
   const ok = (r: { status: string }) => r.status === 'ok';
@@ -96,7 +97,7 @@ export default function AdminOverviewPage() {
   const duplicateClusters = (dups.data?.clusters ?? []).filter((c) => c.tracks.length > 1).length;
   const failing = loads.filter((r) => ['unauthorized', 'forbidden', 'offline', 'notfound', 'error'].includes(r.status));
   const alertsOk = ok(alertsRes);
-  const loading = loads.some((r) => r.status === 'loading');
+  const loading = loads.some((r) => r.status === 'loading' || r.status === 'idle');
 
   const health = sysHealth.data;
   const alertCount = (id: string) => (alertsRes.data?.alerts ?? []).find((a) => a.id === id)?.count ?? 0;
@@ -143,6 +144,16 @@ export default function AdminOverviewPage() {
         />
       )}
 
+      {hasAnyAccess && (
+        <div className="adm-board-title">
+          <h2><IconActivity size={20} />{locale === 'fa' ? 'وضعیت عملیات' : 'Operations'}</h2>
+          <button type="button" className="adm-btn" data-size="sm" disabled={loading} onClick={() => {
+            for (const resource of loads) resource.retry();
+            if (canRead('audit')) recentAudit.retry();
+            if (canRead('analytics')) sysHealth.retry();
+          }}>{locale === 'fa' ? 'به‌روزرسانی' : 'Refresh'}</button>
+        </div>
+      )}
       {hasAnyAccess && loading && (
         <div className="adm-kpis">
           {[0, 1, 2, 3].map((i) => <div key={i} className="adm-skeleton" style={{ height: 84, borderRadius: 14 }} />)}
@@ -159,7 +170,7 @@ export default function AdminOverviewPage() {
 
       {hasAnyAccess && !loading && (
         <>
-          <div className="adm-kpis">
+          <div className="adm-kpis adm-summary">
             <Kpi
               label={tr('adminAttentionLabel')}
               value={attentionIncomplete ? '—' : num(attentionTotal)}
@@ -188,6 +199,10 @@ export default function AdminOverviewPage() {
             )}
           </div>
 
+        </>
+      )}
+      <div className="adm-board">
+        {hasAnyAccess && !loading && (
           <AdminSection
             title={tr('adminNextStepTitle')}
             actions={<span className="adm-hint">{attentionIncomplete ? tr('adminAttentionIncomplete') : tr('adminNeedsAttention', { n: num(attentionTotal) })}</span>}
@@ -197,7 +212,7 @@ export default function AdminOverviewPage() {
                 {tr('adminAlertsUnavailable')}
               </p>
             )}
-            {attention.length === 0 && alertsOk ? (
+            {attention.length === 0 && !attentionIncomplete ? (
               <EmptyState title={tr('adminAttentionClear')} hint={tr('adminNoOpenLedgers')} />
             ) : attention.length === 0 ? (
               <p style={{ ...muted, margin: 0 }}>{tr('adminAttentionPartial')}</p>
@@ -205,14 +220,15 @@ export default function AdminOverviewPage() {
               <ul className="adm-list">
                 {attention.map((item) => (
                   <li key={item.href}>
-                    <Link href={item.href} className="adm-list-item">
+                    <Link href={item.href} className="adm-list-item adm-issue">
+                      <span aria-hidden="true" className="adm-share" style={{ width: `${100 * item.count / attentionTotal}%` }} />
                       <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                         <span className="adm-dot" data-tone="warn" />
                         <span>{item.action}</span>
                       </span>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <Badge tone="warn">{num(item.count)}</Badge>
-                        <span aria-hidden="true" className="adm-arrow">←</span>
+                        <span aria-hidden="true" className="adm-arrow">{locale === 'fa' ? '←' : '→'}</span>
                       </span>
                     </Link>
                   </li>
@@ -220,47 +236,48 @@ export default function AdminOverviewPage() {
               </ul>
             )}
           </AdminSection>
-        </>
-      )}
+        )}
 
-      {canRead('audit') && recentAudit.status !== 'ok' && recentAudit.status !== 'loading' && recentAudit.status !== 'idle' && (
-        <ResourceMessage status={recentAudit.status} error={recentAudit.error} retry={recentAudit.retry} />
-      )}
+        {canRead('audit') && recentAudit.status !== 'ok' && recentAudit.status !== 'loading' && recentAudit.status !== 'idle' && (
+          <ResourceMessage status={recentAudit.status} error={recentAudit.error} retry={recentAudit.retry} />
+        )}
 
-      {canRead('audit') && recentAudit.data !== null && (
-        <AdminSection
-          title={tr('adminRecentActivityTitle')}
-          actions={(
-            <Link href="/admin/audit" style={{ color: 'var(--accent)', fontSize: 13 }}>
-              {tr('adminRecentActivityAll')}
-            </Link>
-          )}
-        >
-          {(recentAudit.data.entries ?? []).length === 0 ? (
-            <EmptyState title={tr('adminRecentActivityEmpty')} />
-          ) : (
-            <ul className="adm-list">
-              {(recentAudit.data.entries ?? []).map((entry) => (
-                <li key={entry.id} className="adm-list-item" style={{ cursor: 'default' }}>
-                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                    <span className="adm-mono" dir="ltr">{entry.action}</span>
-                    {entry.actorEmail && (
-                      <span style={{ ...muted, marginInlineStart: 8, fontSize: 12 }} dir="ltr">{entry.actorEmail}</span>
-                    )}
-                  </span>
-                  <span style={{ ...muted, fontSize: 12, whiteSpace: 'nowrap' }}>{dateTime(entry.createdAt)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </AdminSection>
-      )}
+        {canRead('audit') && recentAudit.data !== null && (
+          <AdminSection
+            title={tr('adminRecentActivityTitle')}
+            actions={(
+              <Link href="/admin/audit" style={{ color: 'var(--accent)', fontSize: 13 }}>
+                {tr('adminRecentActivityAll')}
+              </Link>
+            )}
+          >
+            {(recentAudit.data.entries ?? []).length === 0 ? (
+              <EmptyState title={tr('adminRecentActivityEmpty')} />
+            ) : (
+              <ul className="adm-list adm-history">
+                {(recentAudit.data.entries ?? []).map((entry) => (
+                  <li key={entry.id} className="adm-list-item" style={{ cursor: 'default' }}>
+                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                      <span className="adm-mono" dir="ltr">{entry.action}</span>
+                      {entry.actorEmail && (
+                        <span style={{ ...muted, marginInlineStart: 8, fontSize: 12 }} dir="ltr">{entry.actorEmail}</span>
+                      )}
+                    </span>
+                    <span style={{ ...muted, fontSize: 12, whiteSpace: 'nowrap' }}>{dateTime(entry.createdAt)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </AdminSection>
+        )}
+
+      </div>
 
       {canRead('analytics') && sysHealth.status !== 'ok' && sysHealth.status !== 'loading' && sysHealth.status !== 'idle' && (
         <ResourceMessage status={sysHealth.status} error={sysHealth.error} retry={sysHealth.retry} />
       )}
 
-      {health && (
+      {canRead('analytics') && health && (
         <AdminSection
           title={tr('adminSystemStatusTitle')}
           actions={<Badge tone={health.db.ok ? 'ok' : 'bad'}>{health.db.ok ? tr('adminDbHealthy') : tr('adminDbDown')}</Badge>}
@@ -277,7 +294,7 @@ export default function AdminOverviewPage() {
             </div>
             <div className="adm-kpi">
               <span className="adm-kpi-label">{tr('adminDashMediaTools')}</span>
-              <span className="adm-kpi-value adm-kpi-value-sm" style={{ display: 'flex', gap: 8 }}>
+              <span className="adm-kpi-value adm-kpi-value-sm" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Badge tone={health.binaries.ffmpeg ? 'ok' : 'bad'} title={health.binaryIssues?.ffmpeg ?? undefined}>
                   ffmpeg
                 </Badge>

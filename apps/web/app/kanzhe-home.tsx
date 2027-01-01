@@ -392,9 +392,7 @@ export default function KanzheHome() {
       return;
     }
     if (heroApi) {
-      const list = featured.length > 0 ? featured : recent;
-      const idx = Math.max(0, list.findIndex((t) => t.id === heroApi.id));
-      player.playQueue(list.map(playable), idx);
+      playTrack(heroApi, pool);
     }
   };
 
@@ -549,7 +547,7 @@ export default function KanzheHome() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="studio-home">
       {/* Greeting + filters */}
       <div className="greet-row rise" style={{ ['--i' as string]: 0 }}>
         <div>
@@ -656,61 +654,65 @@ export default function KanzheHome() {
         </div>
       )}
 
-      {/* Quick picks */}
-      {showMusic && quickList.length > 0 && (
-        <section className="quick-grid rise" style={{ ['--i' as string]: 1 }} aria-label="دسترسی سریع">
-          {quickList.map((t) => {
-            const active = current?.id === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                className={`quick-card${active ? ' active' : ''}`}
-                onClick={() => playTrack(t, quickList)}
-              >
-                <span className="quick-art"><Cover src={t.coverUrl} alt="" seed={t.title} /></span>
-                <span className="quick-meta">
-                  <b dir="auto">{t.title}</b>
-                  <span dir="auto">{t.artistName}</span>
-                </span>
-                <span className="quick-play" aria-hidden="true">
-                  {active && playing ? <PauseGlyph /> : <PlayGlyph />}
-                </span>
-              </button>
-            );
-          })}
-        </section>
-      )}
+      {showMusic && (hero || quickList.length > 0) && (
+        <div className="studio-feature">
+          {/* Hero spotlight */}
+          {showMusic && hero && (
+            <section className="hero rise" style={{ ['--i' as string]: 2 }} aria-label="پیشنهاد ویژه">
+              <div className="hero-media">
+                <div className="vinyl" aria-hidden="true" />
+                <div className="hero-cover"><Cover src={hero.coverUrl} alt={`کاور ${hero.title}`} seed={hero.title} /></div>
+              </div>
+              <div className="hero-body">
+                <span className="hero-kicker">{current?.id === hero.id ? (playing ? 'در حال پخش' : 'ادامهٔ شنیدن') : 'پیشنهاد ویژه کانژه'}</span>
+                <h2 dir="auto">{hero.title}</h2>
+                <p className="hero-meta" dir="auto">
+                  <bdi>{hero.artistName || 'هنرمند کانژه'}</bdi>{hero.albumTitle ? <> از آلبوم «<bdi>{hero.albumTitle}</bdi>»</> : ''}
+                </p>
+                <div className="hero-actions">
+                  <button type="button" className="btn-primary" onClick={heroPlay}>
+                    {heroPlaying ? <PauseGlyph /> : <PlayGlyph />}
+                    {heroPlaying ? 'توقف' : 'پخش'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-ghost${likedIds.has(hero.id) ? ' liked' : ''}`}
+                    onClick={() => void toggleLike(hero.id)}
+                  >
+                    <HeartGlyph filled={likedIds.has(hero.id)} />
+                    {likedIds.has(hero.id) ? 'پسندیده شد' : 'پسندیدن'}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
 
-      {/* Hero spotlight */}
-      {showMusic && hero && (
-        <section className="hero rise" style={{ ['--i' as string]: 2 }} aria-label="پیشنهاد ویژه">
-          <div className="hero-media">
-            <div className="vinyl" aria-hidden="true" />
-            <div className="hero-cover"><Cover src={hero.coverUrl} alt={`کاور ${hero.title}`} seed={hero.title} /></div>
-          </div>
-          <div className="hero-body">
-            <span className="hero-kicker">{current?.id === hero.id ? 'در حال پخش' : 'پیشنهاد ویژه کانژه'}</span>
-            <h2 dir="auto">{hero.title}</h2>
-            <p className="hero-meta" dir="auto">
-              «<bdi>{hero.title}</bdi>» از <bdi>{hero.artistName || 'هنرمند کانژه'}</bdi>{hero.albumTitle ? <> از آلبوم «<bdi>{hero.albumTitle}</bdi>»</> : ''}
-            </p>
-            <div className="hero-actions">
-              <button type="button" className="btn-primary" onClick={heroPlay}>
-                {heroPlaying ? <PauseGlyph /> : <PlayGlyph />}
-                {heroPlaying ? 'توقف' : 'پخش'}
-              </button>
-              <button
-                type="button"
-                className={`btn-ghost${likedIds.has(hero.id) ? ' liked' : ''}`}
-                onClick={() => void toggleLike(hero.id)}
-              >
-                <HeartGlyph filled={likedIds.has(hero.id)} />
-                {likedIds.has(hero.id) ? 'پسندیده شد' : 'پسندیدن'}
-              </button>
-            </div>
-          </div>
-        </section>
+          {/* Quick picks */}
+          {showMusic && quickList.length > 0 && (
+            <section className="quick-grid rise" style={{ ['--i' as string]: 1 }} aria-label="دسترسی سریع">
+              {quickList.map((t) => {
+                const active = current?.id === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`quick-card${active ? ' active' : ''}`}
+                    onClick={() => playTrack(t, quickList)}
+                  >
+                    <span className="quick-art"><Cover src={t.coverUrl} alt="" seed={t.title} /></span>
+                    <span className="quick-meta">
+                      <b dir="auto">{t.title}</b>
+                      <span dir="auto">{t.artistName}</span>
+                    </span>
+                    <span className="quick-play" aria-hidden="true">
+                      {active && playing ? <PauseGlyph /> : <PlayGlyph />}
+                    </span>
+                  </button>
+                );
+              })}
+            </section>
+          )}
+        </div>
       )}
 
       {/* Mood mixer */}

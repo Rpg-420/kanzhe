@@ -26,6 +26,7 @@ import { IosInstallBanner } from './components/IosInstallBanner';
 import './globals.css';
 import './kanzhe.css';
 import './kanzhe-pro.css';
+import './studio.css';
 
 /** The visitor's locale, known before the first paint because it is a cookie. */
 async function activeLocale(): Promise<Locale> {

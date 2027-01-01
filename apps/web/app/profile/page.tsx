@@ -1,5 +1,6 @@
 'use client';
 
+import studio from '../catalog-studio.module.css';
 /** Public profile & insights - family profiles, follows, release radar, all from real tables. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -639,21 +640,23 @@ export default function ProfilePage() {
 
   if (!token || signedOut) {
     return (
-      <div id="main" className="profile-page" tabIndex={-1}>
+      <div id="main" className={`profile-page ${studio.library}`} tabIndex={-1}>
         {pageHead}
-        <section className="profile-pass-banner">
-          <div>
-            <span className="ph-badge"><IconUser size={11} />{tr('menuAccountName')}</span>
-            <h2 style={{ marginTop: 8 }}>{tr('menuSignIn')}</h2>
-            <p>{tr('profileLoginRequired')}</p>
+        <div className={studio.guest}>
+          <section className="profile-pass-banner">
+            <div>
+              <span className="ph-badge"><IconUser size={11} />{tr('menuAccountName')}</span>
+              <h2 style={{ marginTop: 8 }}>{tr('menuSignIn')}</h2>
+              <p>{tr('profileLoginRequired')}</p>
+            </div>
+            <div className="profile-pass-actions">
+              <button type="button" className="btn-primary" onClick={() => openAuthModal()}>{tr('login')}</button>
+            </div>
+          </section>
+          <div className={studio.services}>
+            <ExportCard signedIn={false} />
+            <LastfmCard signedIn={false} />
           </div>
-          <div className="profile-pass-actions">
-            <button type="button" className="btn-primary" onClick={() => openAuthModal()}>{tr('login')}</button>
-          </div>
-        </section>
-        <div className="pd-grid">
-          <ExportCard signedIn={false} />
-          <LastfmCard signedIn={false} />
         </div>
       </div>
     );
@@ -1260,7 +1263,7 @@ export default function ProfilePage() {
   );
 
   return (
-    <div id="main" className="profile-page" tabIndex={-1}>
+    <div id="main" className={`profile-page ${studio.library}`} tabIndex={-1}>
       {pageHead}
 
       {me && (
@@ -1331,26 +1334,27 @@ export default function ProfilePage() {
 
       {tab === 'library' ? (
         <div id="pf-panel-library" role="tabpanel" aria-labelledby="pf-tab-library" className="pf-panel">
-          <section className="pref-card">
-            <div className="pref-card-head">
-              <h3><IconHeart size={16} />{tr('likedTitle', { n: num(likes.length) })}</h3>
-            </div>
-            {renderTracks(
-              showAllLikes ? likes : likes.slice(0, LIST_PREVIEW),
-              sections.likes,
-              tr('nothingLiked'),
-              (track) => playFrom(likes, likes.indexOf(track)),
-            )}
-            {likes.length > LIST_PREVIEW && (
-              <div className="pf-form-actions">
-                <button type="button" className="btn-ghost" onClick={() => setShowAllLikes((v) => !v)} aria-expanded={showAllLikes}>
-                  {showAllLikes ? tr('pfShowLess') : tr('pfShowAll', { n: num(likes.length) })}
-                </button>
-              </div>
-            )}
-          </section>
-
           <div className="pd-grid">
+            <section className="pref-card">
+              <div className="pref-card-head">
+                <h3><IconHeart size={16} />{tr('likedTitle', { n: num(likes.length) })}</h3>
+                {likes.length > 0 && <button type="button" className="back-link" onClick={() => playFrom(likes, 0)}><IconPlay size={16} /> {tr('playAll')}</button>}
+              </div>
+              {renderTracks(
+                showAllLikes ? likes : likes.slice(0, LIST_PREVIEW),
+                sections.likes,
+                tr('nothingLiked'),
+                (track) => playFrom(likes, likes.indexOf(track)),
+              )}
+              {likes.length > LIST_PREVIEW && (
+                <div className="pf-form-actions">
+                  <button type="button" className="btn-ghost" onClick={() => setShowAllLikes((v) => !v)} aria-expanded={showAllLikes}>
+                    {showAllLikes ? tr('pfShowLess') : tr('pfShowAll', { n: num(likes.length) })}
+                  </button>
+                </div>
+              )}
+            </section>
+
             <section className="pref-card">
               <div className="pref-card-head">
                 <h3><IconClock size={16} />{tr('recentPlays')}</h3>
@@ -1367,18 +1371,19 @@ export default function ProfilePage() {
                 (track) => playFrom(recent, recent.indexOf(track)),
               )}
             </section>
-            {offlineCard}
+
           </div>
 
           <div className="pd-grid">
             {playlistsCard}
-            {followsCard}
+            {offlineCard}
           </div>
 
           <div className="pd-grid">
             {badgesCard}
             {releasesCard}
           </div>
+          {followsCard}
         </div>
       ) : (
         <div id="pf-panel-account" role="tabpanel" aria-labelledby="pf-tab-account" className="pf-panel">

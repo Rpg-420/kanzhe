@@ -37,8 +37,7 @@ interface Episode {
   publishedAt: string | null;
   duration: number | null;
   coverUrl: string | null;
-  streamUrl: string | null;
-  trackId: string | null;
+  playable: boolean;
 }
 
 interface PlayData {
@@ -104,7 +103,7 @@ export default function PodcastShowPage() {
     playTrack(res.data.track);
   };
 
-  const playable = (episode: Episode): boolean => Boolean(episode.trackId || episode.streamUrl);
+  const playable = (episode: Episode): boolean => episode.playable === true;
 
   return (
     <div id="main" style={wrap}>

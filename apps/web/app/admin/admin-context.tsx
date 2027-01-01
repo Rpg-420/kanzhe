@@ -28,6 +28,7 @@ export interface AdminSession {
 }
 
 export interface AdminContextValue {
+  userId?: string;
   role: string;
   /** From `/auth/me`; undefined means the server did not report the field. */
   totpEnabled: boolean | undefined;
@@ -131,11 +132,12 @@ function AdminSessionProvider({ children }: { children: React.ReactNode }) {
   const signedIn = typeof token === 'string' && token.length > 0;
   const me = useResource<{
     totpEnabled?: boolean;
-    user?: { role?: string; displayName?: string; totpEnabled?: boolean };
+    user?: { id?: string; role?: string; displayName?: string; totpEnabled?: boolean };
   }>(signedIn ? '/auth/me' : null);
   const acl = useResource<{ mine?: Record<string, string[]> }>(signedIn ? '/admin/acl' : null);
 
   const perms = useMemo(() => acl.data?.mine ?? EMPTY_PERMS, [acl.data]);
+  const userId = me.data?.user?.id;
   const role = me.data?.user?.role ?? '';
   // Accept the flag on either the payload or the nested user object. An absent
   // field stays undefined so the shell can treat "not true" as "not enrolled".
@@ -169,6 +171,7 @@ function AdminSessionProvider({ children }: { children: React.ReactNode }) {
   }), [token, signedIn, ready, status, me.error, acl.error, retry]);
 
   const value = useMemo<AdminContextValue>(() => ({
+    userId,
     role,
     totpEnabled,
     perms,
@@ -181,7 +184,7 @@ function AdminSessionProvider({ children }: { children: React.ReactNode }) {
     msg,
     msgTone,
     setMsg,
-  }), [role, totpEnabled, perms, canRead, canWrite, readableModules, session, busy, msg, msgTone, setMsg]);
+  }), [userId, role, totpEnabled, perms, canRead, canWrite, readableModules, session, busy, msg, msgTone, setMsg]);
 
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;
 }

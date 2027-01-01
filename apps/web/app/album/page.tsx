@@ -1,5 +1,6 @@
 'use client';
 
+import studio from '../catalog-studio.module.css';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -146,8 +147,8 @@ function AlbumDetailContent() {
       )}
 
       {status === 'ok' && album && (
-        <>
-          <header className="jm-detail">
+        <div className={studio.record}>
+          <header className={`jm-detail ${studio.sleeve}`}>
             <Image
               src={album.coverUrl ?? '/icon.svg'}
               alt=""
@@ -158,7 +159,7 @@ function AlbumDetailContent() {
             />
             <div className="jm-detail-main">
               <p className="jm-detail-kicker">{tr('fieldAlbum')}</p>
-              <h1 className="jm-detail-title">{album.albumTitle}</h1>
+              <h1 className="jm-detail-title"><bdi>{album.albumTitle}</bdi></h1>
               <p className="jm-detail-meta">
                 {album.artistId ? (
                   <Link href={`/artist/${encodeURIComponent(album.artistId)}`} style={{ color: 'var(--accent-text)', fontWeight: 700 }}>
@@ -173,7 +174,7 @@ function AlbumDetailContent() {
                 {album.genre ? ` · ${album.genre}` : ''}
                 {album.totalDuration > 0 ? ` · ${formatDuration(album.totalDuration, locale)}` : ''}
               </p>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className={studio.controls}>
                 <button
                   type="button"
                   className="jm-ctl"
@@ -280,7 +281,7 @@ function AlbumDetailContent() {
               })}
             </ol>
           </section>
-        </>
+        </div>
       )}
     </div>
   );

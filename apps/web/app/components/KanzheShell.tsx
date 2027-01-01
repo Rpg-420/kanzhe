@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { kanzhePalettes } from '@kanzhe/design-tokens';
+import { StudioRail } from './StudioRail';
 import { api } from '../api';
-import { openAuthModal, storageGet, storageRemove } from '../storage';
+import { openAuthModal, storageGet, storageRemove, storageSet } from '../storage';
 import { clearPrivateServiceWorkerCaches } from '../sw-client';
 import { PlayerDock } from '../player-dock';
 import { MobileBottomNav } from './MobileBottomNav';
@@ -70,6 +71,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
   const [hasToken, setHasToken] = useState(false);
   const [sbFilter, setSbFilter] = useState<'all' | 'playlist' | 'artist'>('all');
   const [compact, setCompact] = useState(false);
+  const [dense, setDense] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [mode, setMode] = useState<WebThemeMode>('dark');
   const [palette, setPalette] = useState<WebPaletteId>('crimson');
@@ -86,6 +88,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
     try {
       setCompact(localStorage.getItem(SB_COMPACT_KEY) === '1');
     } catch { /* blocked */ }
+    setDense(storageGet('kanzhe.dense') === 'yes');
     setMode(readWebThemeMode());
     setPalette(readWebPalette());
     setPmode(readPlayerMode());
@@ -294,6 +297,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
       <div
         ref={appRef}
         id="kz-app"
+        data-density={dense ? 'compact' : 'roomy'}
         className={`app drawer-closed${compact ? ' sidebar-compact' : ''}`}
       >
         {/* ── Sidebar ── */}
@@ -474,6 +478,10 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
               />
             ))}
           </div>
+          <button type="button" className="studio-density" aria-pressed={dense} onClick={() => {
+            setDense(!dense);
+            storageSet('kanzhe.dense', dense ? 'no' : 'yes');
+          }}>نمای فشردهٔ فهرست‌ها <span>{dense ? 'روشن' : 'خاموش'}</span></button>
           <h4>حالت پلیر پایین</h4>
           <div className="pmode-modes" role="group" aria-label="حالت پلیر پایین">
             <button type="button" className={`pmode-btn${pmode === 'pinned' ? ' active' : ''}`} onClick={() => choosePmode('pinned')}>همیشه نمایان</button>
@@ -549,6 +557,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
+          <StudioRail />
           <div className="content" id="viewRoot">{children}</div>
         </main>
 

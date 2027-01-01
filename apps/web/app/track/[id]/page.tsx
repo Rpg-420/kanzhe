@@ -1,5 +1,6 @@
 'use client';
 
+import studio from '../../catalog-studio.module.css';
 /**
  * Track detail / share target. Every row in the library used to be a dead end:
  * there was no canonical URL to send someone. This page resolves a track by id
@@ -137,28 +138,15 @@ export default function TrackPage() {
           }).replace(/</g, '\\u003c'),
         }}
       />
-      <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-        <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
-          <Link href={`/track/${track.id}/versions`} className="jm-ctl">نسخه‌ها</Link>
-          <Link href={`/track/${track.id}/provenance`} className="jm-ctl">شفافیت منبع</Link>
-          <Link href={`/track/${track.id}/credits`} className="jm-ctl">اعتبارها</Link>
-          <Link href={`/clip/${track.id}`} className="jm-ctl">کلیپ ۱۵ثانیه‌ای</Link>
-        </span>
-        <button
-          type="button"
-          className="jm-ctl"
-          onClick={() => player.enqueue(track)}
-          aria-label={`${tr('queueAddAction')}: ${track.title}`}
-        >
-          <IconList size={15} /> {tr('queueAddAction')}
-        </button>
+      <div className="jm-page-actions">
+        <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+        <Link href="/archive" className="jm-ctl">{tr('navArchiveMusic')}</Link>
       </div>
-      <section className="jm-hero jm-liquid-glass" style={{ ...card, marginTop: 14 }}>
+      <section className={`jm-hero jm-liquid-glass ${studio.track}`}>
         {track.coverUrl && (
           <div className="jm-hero-blur-bg" style={{ backgroundImage: `url("${track.coverUrl}")` }} />
         )}
-        <div style={{ position: 'relative', zIndex: 1, display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center', width: '100%' }}>
+        <div className={studio.spotlight}>
           {/* Arbitrary cover hosts; `unoptimized` keeps the original URL. */}
           <Image
             src={track.coverUrl ?? '/icon.svg'}
@@ -166,10 +154,10 @@ export default function TrackPage() {
             width={180}
             height={180}
             unoptimized
-            style={{ borderRadius: 16, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 16px 40px rgba(0,0,0,0.45)' }}
+            className={studio.art}
           />
-          <div style={{ flex: 1, minWidth: 220 }}>
-            <h1 style={{ margin: '0 0 6px', fontSize: 26 }}>{track.title}</h1>
+          <div>
+            <h1><bdi>{track.title}</bdi></h1>
             <p style={{ margin: '0 0 10px', color: 'var(--muted)' }}>
               {track.artist ? (
                 <Link href={`/artist/${track.artist.id}`} style={link}>{track.artistName}</Link>
@@ -194,9 +182,17 @@ export default function TrackPage() {
                 </Link>
               )}
             </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className={studio.controls}>
               <button style={{ ...btn, borderRadius: 999 }} onClick={() => player.playTrack(track)}>
                 <IconPlay size={16} /> {tr('play')}
+              </button>
+              <button
+                type="button"
+                className="jm-ctl"
+                onClick={() => player.enqueue(track)}
+                aria-label={`${tr('queueAddAction')}: ${track.title}`}
+              >
+                <IconList size={15} /> {tr('queueAddAction')}
               </button>
               <button style={btnGhost} onClick={() => void copyLink()}>{copied ? tr('copiedLink') : tr('copyLink')}</button>
               {/* `download` is ignored on a cross-origin link; `?download=1`
@@ -231,54 +227,63 @@ export default function TrackPage() {
           </div>
         </div>
       </section>
-
-      {/* More tracks from this artist */}
-      {relatedTracks.length > 0 && (
-        <section style={{ ...card, marginTop: 16 }}>
-          <div className="jm-section-head">
-            <h2>{tr('trackOtherArtist', { artist: track.artistName })}</h2>
-            <span className="jm-section-count">{tr('archiveTrackCount', { n: num(relatedTracks.length) })}</span>
-          </div>
-          <ul className="jm-list">
-            {relatedTracks.map((rel) => {
-              const active = player.current?.id === rel.id;
-              return (
-                <li key={rel.id} className="jm-row" data-active={active ? 'true' : undefined}>
-                  <Image src={rel.coverUrl || '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
-                  <div className="jm-row-main">
-                    <span className="jm-row-title">
-                      <span>{rel.title}</span>
-                      {active && <EqualizerBars active={player.state.playing} />}
+      <nav className={studio.tools} aria-label={tr('archiveDetails')}>
+          <Link href={`/track/${track.id}/versions`} className="jm-ctl">نسخه‌ها</Link>
+          <Link href={`/track/${track.id}/provenance`} className="jm-ctl">شفافیت منبع</Link>
+          <Link href={`/track/${track.id}/credits`} className="jm-ctl">اعتبارها</Link>
+          <Link href={`/clip/${track.id}`} className="jm-ctl">کلیپ ۱۵ثانیه‌ای</Link>
+      </nav>
+      <div className={studio.timeline}>
+        {/* More tracks from this artist */}
+        {relatedTracks.length > 0 && (
+          <section style={{ ...card, marginTop: 16 }}>
+            <div className="jm-section-head">
+              <h2>{tr('trackOtherArtist', { artist: track.artistName })}</h2>
+              <span className="jm-section-count">{tr('archiveTrackCount', { n: num(relatedTracks.length) })}</span>
+            </div>
+            <ul className="jm-list">
+              {relatedTracks.map((rel) => {
+                const active = player.current?.id === rel.id;
+                return (
+                  <li key={rel.id} className="jm-row" data-active={active ? 'true' : undefined}>
+                    <Image src={rel.coverUrl || '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
+                    <div className="jm-row-main">
+                      <span className="jm-row-title">
+                        <span>{rel.title}</span>
+                        {active && <EqualizerBars active={player.state.playing} />}
+                      </span>
+                      <span className="jm-row-sub">{rel.albumTitle || rel.artistName}</span>
+                    </div>
+                    {rel.duration ? (
+                      <span className="jm-row-dur" dir="ltr">{formatDuration(rel.duration, locale)}</span>
+                    ) : null}
+                    <span className="jm-row-actions">
+                      <button
+                        type="button"
+                        className="jm-ctl jm-ctl-icon"
+                        aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${rel.title}`}
+                        onClick={() => player.playTrack(rel)}
+                      >
+                        <IconPlay size={16} />
+                      </button>
+                      <Link href={`/track/${rel.id}`} className="jm-ctl">{tr('archiveDetails')}</Link>
                     </span>
-                    <span className="jm-row-sub">{rel.albumTitle || rel.artistName}</span>
-                  </div>
-                  {rel.duration ? (
-                    <span className="jm-row-dur" dir="ltr">{formatDuration(rel.duration, locale)}</span>
-                  ) : null}
-                  <span className="jm-row-actions">
-                    <button
-                      type="button"
-                      className="jm-ctl jm-ctl-icon"
-                      aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${rel.title}`}
-                      onClick={() => player.playTrack(rel)}
-                    >
-                      <IconPlay size={16} />
-                    </button>
-                    <Link href={`/track/${rel.id}`} className="jm-ctl">{tr('archiveDetails')}</Link>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
-      {/* The comment timeline is its own read: a broken list must not take the
-          player above it down with it. */}
-      <TrackComments track={track} />
+        {/* The comment timeline is its own read: a broken list must not take the
+            player above it down with it. */}
+        <div>
+          <TrackComments track={track} />
 
-      <div style={{ marginTop: 10 }}>
-        <ReportButton targetType="track" targetId={track.id} />
+          <div style={{ marginTop: 10 }}>
+            <ReportButton targetType="track" targetId={track.id} />
+          </div>
+        </div>
       </div>
     </div>
   );

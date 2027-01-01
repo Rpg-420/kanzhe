@@ -1,0 +1,106 @@
+.browse :global(.jm-page-head), .library :global(.greet-row) {
+  align-items: center;
+  border-block-end: 1px solid var(--border);
+  padding-block-end: 1rem;
+}
+.browse .search, .controls, .facts, .tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.browse .search { margin-block: 1rem; }
+.browse .search input { flex: 1 1 18rem; min-inline-size: 0; min-block-size: 3rem; }
+.archive, .record, .discography, .timeline, .guest, .services {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+.archive > *, .record > *, .discography > *, .timeline > *, .guest > *, .services > * { min-inline-size: 0; }
+.filters, .discs, .record .sleeve {
+  padding: 1rem;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.filters summary { cursor: pointer; font-weight: bold; color: var(--fg); overflow-wrap: anywhere; }
+.filters summary bdi { margin-inline-start: .5rem; color: var(--accent-text); }
+.filters[open] summary { margin-block-end: 1rem; }
+.browse .shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  gap: 1.5rem 1rem;
+}
+.shelf .release {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: .2rem;
+  min-inline-size: 0;
+  color: inherit;
+  text-decoration: none;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.release strong, .release span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.release span, .release small { color: var(--fg-secondary); font-size: .85rem; }
+.release small { color: var(--muted); }
+.jacket { position: relative; aspect-ratio: 1; border-radius: var(--radius-md); overflow: hidden; margin-block-end: .5rem; }
+.release:is(:hover,:focus-visible) strong, .facts a { color: var(--accent-text); }
+.record .sleeve, .artist:global(.jm-hero), .spotlight {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+  text-align: start;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.record .sleeve, .artist:global(.jm-hero), .track:global(.jm-hero) {
+  background: linear-gradient(145deg, var(--accent-soft), transparent), var(--surface-elevated);
+}
+.record .sleeve > img, .artist > img, .art {
+  inline-size: min(100%, 15rem);
+  block-size: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  justify-self: center;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+.artist > img { border-radius: 50%; inline-size: min(100%, 11rem); }
+.artist:global(.jm-hero), .track:global(.jm-hero) { margin-block: 1rem; }
+.artist h1, .spotlight h1, .sleeve h1 { margin: 0; line-height: 1.35; font-size: clamp(1.55rem, 3vw, 2.6rem); }
+.artist h1 { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.facts { color: var(--fg-secondary); }
+.controls { margin-block-start: .75rem; }
+.spotlight { inline-size: 100%; }
+.tools { padding-block: .5rem; border-block-end: 1px solid var(--border); }
+.library :global(.profile-pass-banner) { flex-direction: column; align-items: start; justify-content: center; height: 100%; }
+.library :global(.profile-hero) { background: linear-gradient(145deg, var(--accent-soft), var(--card)); overflow-wrap: anywhere; }
+.library :global(.pf-panel) > :global(.pd-grid) > * { min-inline-size: 0; }
+@media (max-width: 38rem) {
+  .browse .shelf { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1rem .75rem; }
+  .controls > * { flex: 1 1 auto; justify-content: center; }
+  .tools { flex-wrap: nowrap; overflow-x: auto; }
+  .tools > * { flex-shrink: 0; }
+  .artist > img { inline-size: 7rem; }
+  .spotlight .art, .record .sleeve > img { inline-size: min(52vw, 13rem); }
+}
+@media (min-width: 38rem) {
+  .artist:global(.jm-hero), .spotlight { grid-template-columns: 28% minmax(0,1fr); gap: 2rem; }
+  .guest { grid-template-columns: 2fr 3fr; }
+}
+@media (min-width: 60rem) {
+  .archive:has(.filters[open]) { grid-template-columns: minmax(0, 30%) minmax(0, 1fr); }
+  .filters[open] :global(.jm-filter-rail) { flex-wrap: wrap; max-block-size: 12rem; overflow: auto; }
+  .record { grid-template-columns: minmax(0, 34%) minmax(0, 1fr); }
+  .record .sleeve > img { inline-size: 100%; }
+  .discography:has(.discs) { grid-template-columns: minmax(0,1fr) minmax(0, 36%); }
+  .discs :global(.jm-rail-scroll) { display: grid; grid-template-columns: repeat(auto-fit,minmax(9.25rem,1fr)); max-height: 65vh; overflow: auto; }
+  .timeline:has(> section) { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .shelf .release:first-child { grid-area: span 2 / span 2; }
+  .shelf .release:first-child strong { font-size: 1.5rem; }
+}

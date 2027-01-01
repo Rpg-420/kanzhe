@@ -1180,3 +1180,155 @@ a:hover > .adm-arrow { color: var(--accent-text); transform: translateX(-3px); }
   color: var(--muted);
 }
 
+/* The listener stage removes #main gutters globally. Admin owns its own stage. */
+.admin-app #main.adm-content {
+  max-width: 1280px !important;
+  margin-inline: auto !important;
+  padding-inline: clamp(12px, 3vw, var(--adm-pad)) !important;
+}
+.adm-summary .adm-kpi[data-tone='ok'] .adm-kpi-value { color: var(--fg); }
+.adm-board > .adm-card { align-self: stretch; }
+
+/* Workspace rail and account shortcuts */
+.adm-filter, .adm-eyebrow, .adm-shortcuts, .adm-shortcuts a, .adm-board-title, .adm-board-title h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.adm-filter {
+  padding-inline: 12px;
+  margin: 0 4px 14px;
+  border-radius: var(--adm-r-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.adm-filter:focus-within { border-color: var(--accent); }
+.adm-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  background: transparent;
+  border: none;
+  outline: none;
+  font: inherit;
+  color: var(--fg);
+  font-size: var(--adm-fs-md);
+}
+.adm-filter input::placeholder { color: var(--muted); }
+.adm-nav, .adm-page, .adm-board .adm-list { grid-template-columns: minmax(0, 1fr); }
+.adm-tool { display: flex; align-items: center; min-width: 0; }
+.adm-tool .adm-nav-link { flex: 1; min-width: 0; gap: 8px; padding-inline-end: 6px; }
+.adm-pin {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--adm-r-sm);
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+.adm-pin:hover, .adm-pin[aria-pressed='true'], .adm-density[aria-pressed='true'], .adm-shortcuts a:hover,
+.adm-shortcuts a[aria-current] { background: var(--accent-soft); color: var(--accent-text); }
+.adm-pin[aria-pressed='true'] svg { transform: rotate(-35deg); }
+.adm-masthead {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  align-items: center;
+  padding: clamp(16px, 2vw, 28px);
+  border-radius: var(--adm-r-lg);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  background: linear-gradient(115deg, var(--accent-soft), transparent 65%), var(--card);
+}
+.adm-masthead::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  width: 480px;
+  height: 480px;
+  inset-inline-end: -110px;
+  top: -220px;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, transparent 0 9px, color-mix(in srgb, var(--accent) 14%, transparent) 10px 11px);
+  mask-image: linear-gradient(to bottom, currentColor 35%, transparent 76%);
+}
+.adm-heading { min-width: 0; flex: 1 1 320px; }
+.adm-eyebrow { color: var(--accent-text); font-size: var(--adm-fs-sm); font-weight: 700; margin-bottom: 6px; }
+.adm-masthead .adm-page-title { font-size: clamp(24px, 2.3vw, 34px); line-height: 1.4; }
+.adm-masthead .adm-page-desc { margin-top: 4px; }
+.adm-density { background: var(--card); }
+.adm-shortcuts {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: var(--adm-fs-sm);
+}
+.adm-shortcuts > span { flex: 1; }
+.adm-shortcuts a {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: var(--adm-r-sm);
+  color: var(--fg);
+  text-decoration: none;
+  padding: 7px 12px;
+}
+
+/* A summary strip, then the work queue beside the audit trail. */
+.adm-board-title { justify-content: space-between; margin-bottom: 12px; }
+.adm-board-title h2 { margin: 0; font-size: 18px; }
+.adm-board-title svg { color: var(--accent-text); }
+.adm-summary .adm-kpi { background: var(--card); gap: 8px; }
+.adm-summary .adm-kpi:first-child {
+  background: linear-gradient(145deg, var(--accent-soft), transparent), var(--card);
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+}
+.adm-summary .adm-kpi-label { font-size: var(--adm-fs-md); color: var(--fg); }
+.adm-summary .adm-kpi-value { font-size: clamp(26px, 2.5vw, 36px); }
+.adm-summary .adm-kpi:only-child { grid-column: 1 / -1; }
+.adm-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 0 16px; align-items: start; }
+.adm-board .adm-card-head { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.adm-issue { position: relative; overflow: hidden; }
+.adm-share { position: absolute; inset-inline-start: 0; bottom: 0; height: 3px; background: var(--warning); }
+.adm-history { max-height: 340px; overflow: auto; scrollbar-width: thin; }
+.adm-history .adm-list-item {
+  flex-wrap: wrap;
+  padding-inline: 4px;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+}
+.adm-history .adm-mono { display: block; text-align: end; color: var(--accent-text); }
+[dir='ltr'] .adm-history .adm-mono { text-align: start; }
+[dir='ltr'] .adm-masthead { background-image: linear-gradient(245deg, var(--accent-soft), transparent 65%); }
+.admin-app[data-compact='true'] .adm-masthead { padding-block: 12px; gap: 10px; margin-bottom: 12px; }
+.admin-app[data-compact='true'] .adm-page-title { font-size: var(--adm-fs-xl); }
+.admin-app[data-compact='true'] .adm-eyebrow { display: none; }
+.admin-app[data-compact='true'] .adm-card, .admin-app[data-compact='true'] .adm-kpi { padding: 12px; }
+.admin-app[data-compact='true'] .adm-list-item, .admin-app[data-compact='true'] .adm-table tbody td { padding-block: 7px; }
+@media (pointer: fine) {
+  .admin-app[data-compact='true'] { --adm-row: 34px; }
+}
+@media (pointer: coarse) {
+  .adm-pin, .adm-shortcuts a, .adm-filter input { min-height: 44px; }
+  .adm-pin { width: 44px; }
+}
+@media (max-width: 600px) {
+  .adm-masthead { gap: 10px; margin-bottom: 16px; }
+  .adm-heading { flex-basis: 145px; }
+  .adm-density { padding-inline: 8px; font-size: var(--adm-fs-sm); }
+  .adm-masthead .adm-page-desc { font-size: var(--adm-fs-sm); }
+  .adm-shortcuts a { padding-inline: 8px; }
+  .adm-topbar { gap: 4px; padding-inline: 8px; }
+  .adm-topbar .adm-btn[data-size='sm'] { padding-inline: 8px; }
+  .adm-board-title h2 { font-size: var(--adm-fs-lg); }
+  .adm-card .adm-kpis { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+}

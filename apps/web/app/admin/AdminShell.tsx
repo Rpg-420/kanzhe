@@ -26,7 +26,7 @@ import type { DeliveryRow, DownloadRow, DupCluster, QuarantineRow, ScheduledJobR
 import {
   IconArchive, IconBell, IconChart, IconChat, IconCheck, IconClock, IconClose, IconDisc, IconDownload,
   IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconList, IconLock, IconMegaphone, IconMenu, IconMic,
-  IconMusic, IconPalette, IconRadio, IconSearch, IconSettings, IconShield, IconSliders, IconSparkles,
+  IconMusic, IconPalette, IconPin, IconRadio, IconSearch, IconSettings, IconShield, IconSliders, IconSparkles,
   IconStethoscope, IconUser, IconUsers, IconWebhook, IconActivity,
 } from '../components/Icons';
 
@@ -34,6 +34,8 @@ import {
 const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = {
   dashboard: IconGrid,
   ops: IconActivity,
+  assistant: IconSparkles,
+  infra: IconLayers,
   errors: IconShield,
   tasks: IconList,
   search: IconSearch,
@@ -229,10 +231,32 @@ function NavIcon({ id, size = 16 }: { id: string; size?: number }) {
 }
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
-  const { t: tr, num, dateTime } = useLocale();
+  const { t: tr, num, dateTime, locale } = useLocale();
   const pathname = usePathname() ?? '/admin';
   const router = useRouter();
-  const { canRead, canWrite, session, msg, msgTone, setMsg, role, totpEnabled, readableModules } = useAdmin();
+  const { canRead, canWrite, userId, session, msg, msgTone, setMsg, role, totpEnabled, readableModules } = useAdmin();
+  const fa = locale === 'fa';
+  const [filter, setFilter] = useState('');
+  const [prefs, setPrefs] = useState<{ compact: boolean; pins: string[] }>({ compact: false, pins: [] });
+  const storageKey = userId ? `kanzhe.admin.workspace.v1:${userId}` : null;
+  useEffect(() => {
+    if (!storageKey) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
+      setPrefs({
+        compact: saved?.compact === true,
+        pins: Array.isArray(saved?.pins) ? saved.pins.filter((id: unknown) => typeof id === 'string') : [],
+      });
+    } catch { /* Keep in-memory preferences if storage is unavailable. */ }
+  }, [storageKey]);
+  function savePreferences(next: typeof prefs) {
+    setPrefs(next);
+    try {
+      if (storageKey) localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      setMsg(fa ? 'تنظیمات فقط تا بستن صفحه فعال است.' : 'Preferences apply only until you leave this page.', 'error');
+    }
+  }
   const needTwoFactor = TWO_FA_ROLES.includes(role) && totpEnabled !== true;
 
   // Alerts: one small scoped feed with per-admin read state for the top-bar bell.
@@ -284,8 +308,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
   // Lightweight live attention counters for the sidebar rail.
   const jobsRes = useResource<{ jobs?: ScheduledJobRow[] }>(session.ready && canRead('jobs') ? '/admin/jobs' : null);
-  const downloadsRes = useResource<{ tasks?: DownloadRow[] }>(session.ready && canRead('downloads') ? '/admin/downloads' : null);
-  const deadRes = useResource<{ deliveries?: DeliveryRow[] }>(session.ready && canRead('webhooks') ? '/admin/webhooks/deliveries/dead?limit=20' : null);
+  const downloadsRes = useResource<{ tasks?: DownloadRow[]; counts?: Record<string, number> }>(session.ready && canRead('downloads') ? '/admin/downloads' : null);
+  const deadRes = useResource<{ deliveries?: DeliveryRow[]; total?: number }>(session.ready && canRead('webhooks') ? '/admin/webhooks/deliveries/dead?limit=20' : null);
   const quarantineRes = useResource<{ items?: QuarantineRow[] }>(session.ready && canRead('tracks') ? '/admin/quarantine' : null);
   const dupsRes = useResource<{ clusters?: DupCluster[] }>(session.ready && canRead('tracks') ? '/admin/duplicates' : null);
 
@@ -293,9 +317,9 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     const counts: Record<string, { count: number; tone: 'bad' | 'warn' }> = {};
     const failedJobs = (jobsRes.data?.jobs ?? []).filter((j) => j.lastStatus === 'FAILED').length;
     if (failedJobs > 0) counts.jobs = { count: failedJobs, tone: 'bad' };
-    const failedDownloads = (downloadsRes.data?.tasks ?? []).filter((d) => d.status === 'FAILED').length;
+    const failedDownloads = downloadsRes.data?.counts?.FAILED ?? (downloadsRes.data?.tasks ?? []).filter((d) => d.status === 'FAILED').length;
     if (failedDownloads > 0) counts.downloads = { count: failedDownloads, tone: 'bad' };
-    const failedDeliveries = (deadRes.data?.deliveries ?? []).filter((d) => d.status === 'FAILED').length;
+    const failedDeliveries = deadRes.data?.total ?? deadRes.data?.deliveries?.length ?? 0;
     if (failedDeliveries > 0) counts.webhooks = { count: failedDeliveries, tone: 'bad' };
     const quarantined = quarantineRes.data?.items?.length ?? 0;
     if (quarantined > 0) counts.edits = { count: quarantined, tone: 'warn' };
@@ -389,6 +413,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   /** Items the caller may read, each tagged with the group it came from. */
   const allowed = useMemo(() => readable.filter(({ item }) => !item.hidden), [readable]);
 
+  // Never turn a stored string into a destination. Re-resolve against the current ACL.
+  const pinned = allowed.filter(({ item }) => item.id !== 'dashboard' && prefs.pins.includes(item.id));
+  const query = filter.trim().toLowerCase();
+  const matching = allowed.filter(({ item }) => !query ||
+    tr(item.labelKey, item.params).toLowerCase().includes(query) || item.href.includes(query));
   const filteredItems = useMemo(() => {
     const q = paletteQuery.trim().toLowerCase();
     if (!q) return allowed;
@@ -427,7 +456,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }, [currentTitle, tr]);
 
   return (
-    <div className="admin-app" data-nav-open={navOpen ? 'true' : 'false'}>
+    <div className="admin-app" data-compact={prefs.compact} data-nav-open={navOpen ? 'true' : 'false'}>
       <button
         type="button"
         className="adm-backdrop"
@@ -447,16 +476,22 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         aria-modal={navOpen ? true : undefined}
       >
         <Link href="/admin" className="adm-brand">
-          <span className="adm-brand-mark">{tr('appName').charAt(0)}</span>
+          <span className="adm-brand-mark"><IconRadio size={21} /></span>
           <span className="adm-brand-text">
             <span className="adm-brand-title">{tr('adminTitle')}</span>
             <span className="adm-brand-sub">{tr('appName')}</span>
           </span>
         </Link>
 
+        <label className="adm-filter">
+          <IconSearch size={16} />
+          <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)}
+            aria-label={fa ? 'جست‌وجوی ابزارها' : 'Find a tool'} placeholder={fa ? 'جست‌وجوی ابزارها' : 'Find a tool'} />
+        </label>
         <div className="adm-rail-scroll">
+          {!matching.length && <p role="status" className="adm-hint">{tr('adminPaletteEmpty')}</p>}
           {ADMIN_NAV_GROUPS.map((group) => {
-            const items = allowed.filter((entry) => entry.group.id === group.id).map((e) => e.item);
+            const items = matching.filter((entry) => entry.group.id === group.id).map((e) => e.item);
             if (items.length === 0) return null;
             return (
               <div key={group.id} className="adm-group">
@@ -465,10 +500,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   {items.map((item) => {
                     const active = routeMatches(item.href, pathname);
                     const badge = navBadges[item.id];
+                    const isPinned = prefs.pins.includes(item.id);
+                    const pinLabel = `${fa ? (isPinned ? 'برداشتن از میان‌برها' : 'افزودن به میان‌برها') : (isPinned ? 'Unpin' : 'Pin')}: ${tr(item.labelKey, item.params)}`;
                     return (
-                      <li key={item.id}>
+                      <li key={item.id} className="adm-tool">
                         <Link
                           href={item.href}
+                          onClick={() => { setFilter(''); setNavOpen(false); }}
                           className="adm-nav-link"
                           aria-current={active ? 'page' : undefined}
                           title={tr(item.labelKey, item.params)}
@@ -481,6 +519,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                             </span>
                           )}
                         </Link>
+                        {session.ready && item.id !== 'dashboard' && (
+                          <button type="button" className="adm-pin" data-tool={item.id} title={pinLabel}
+                            aria-label={pinLabel} aria-pressed={isPinned}
+                            onClick={() => savePreferences({ ...prefs, pins: isPinned
+                              ? prefs.pins.filter((id) => id !== item.id) : [...prefs.pins, item.id] })}>
+                            <IconPin size={15} />
+                          </button>
+                        )}
                       </li>
                     );
                   })}
@@ -500,7 +546,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               {session.ready ? roleLabel : session.anonymous ? tr('adminNeedsLogin') : tr('loading')}
             </span>
             {session.ready && readableModules.length > 0 && (
-              <span className="adm-badge" style={{ marginInlineStart: 'auto' }}>{readableModules.length}</span>
+              <span className="adm-badge" style={{ marginInlineStart: 'auto' }}>{num(readableModules.length)}</span>
             )}
           </div>
           <Link href="/profile?tab=account" className="adm-btn" data-variant="ghost" data-size="sm" style={{ justifyContent: 'flex-start' }}>
@@ -640,12 +686,25 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main" className="adm-content">
+        <main id="main" tabIndex={-1} className="adm-content">
           {session.ready && (
-            <header className="adm-page-head">
-              <div style={{ minWidth: 0 }}>
+            <header className="adm-page-head adm-masthead">
+              <div className="adm-heading">
+                <span className="adm-eyebrow"><NavIcon id={current?.item.id ?? 'dashboard'} size={18} />{currentGroup}</span>
                 <h1 className="adm-page-title">{currentTitle}</h1>
                 {descriptionKey && <p className="adm-page-desc">{tr(descriptionKey)}</p>}
+              </div>
+              <button type="button" className="adm-btn adm-density" aria-pressed={prefs.compact}
+                onClick={() => savePreferences({ ...prefs, compact: !prefs.compact })}>
+                <IconSliders size={16} /> {fa ? 'نمای فشرده' : 'Compact view'}
+              </button>
+              <div className="adm-shortcuts">
+                <IconPin size={16} />
+                {pinned.length ? pinned.map(({ item }) => (
+                  <Link href={item.href} key={item.id} aria-current={pathname === item.href ? 'page' : undefined}>
+                    <NavIcon id={item.id} />{tr(item.labelKey, item.params)}
+                  </Link>
+                )) : <span>{fa ? 'برای ساخت میان‌بر، سنجاق کنار ابزار را در منو بزنید.' : 'Pin tools from the menu to keep them here.'}</span>}
               </div>
             </header>
           )}

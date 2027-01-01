@@ -42,7 +42,7 @@ export function ScreenHead({
   return (
     <View style={styles.sHead}>
       <View style={styles.sHeadTitle}>
-        <Text style={[styles.h1, { color: theme.fg, textAlign: alignStart }]} numberOfLines={1}>
+        <Text accessibilityRole="header" style={[styles.h1, { color: theme.fg, textAlign: alignStart }]} numberOfLines={1}>
           {title}
         </Text>
         {sub ? (
@@ -67,7 +67,7 @@ export function ScreenHead({
   );
 }
 
-/** `.icon-btn` / `.back-btn` — 36px circle with a 44px touch area. */
+/** Compact visual button within a full-size touch target. */
 export function RoundBtn({
   name,
   onPress,
@@ -94,14 +94,14 @@ export function RoundBtn({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       disabled={disabled}
-      hitSlop={6}
-      style={({ pressed }) => ({ opacity: disabled ? 0.45 : pressed ? 0.7 : 1 })}
+      accessibilityState={{ disabled, selected: active }}
+      style={({ pressed }) => ({ minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center', opacity: disabled ? 0.45 : pressed ? 0.7 : 1 })}
     >
       <View
         style={{
           width: size,
           height: size,
-          borderRadius: 999,
+          borderRadius: 13,
           borderWidth: 1,
           borderColor: active ? theme.accent : theme.border,
           backgroundColor: active ? theme.accentSoft : theme.card,
@@ -153,9 +153,9 @@ export function SearchBarBtn({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 9,
-        minHeight: 44,
+        minHeight: 48,
         paddingHorizontal: 13,
-        borderRadius: 12,
+        borderRadius: 18,
         backgroundColor: theme.card,
         borderWidth: 1,
         borderColor: theme.border,
@@ -188,7 +188,7 @@ export function ChipRow({
       horizontal
       showsHorizontalScrollIndicator={false}
       style={[{ marginHorizontal: -GUTTER }, style]}
-      contentContainerStyle={{ gap: 6, paddingHorizontal: GUTTER, paddingVertical: 2, alignItems: 'center' }}
+      contentContainerStyle={{ flexGrow: 1, gap: 6, paddingHorizontal: GUTTER, paddingVertical: 2, alignItems: 'center' }}
     >
       {children}
     </ScrollView>
@@ -214,21 +214,20 @@ export function FilterChip({
       accessibilityRole="button"
       accessibilityState={{ selected: Boolean(active) }}
       accessibilityLabel={label}
-      hitSlop={4}
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 5,
-        height: 34,
+        minHeight: 48,
         paddingHorizontal: 12,
-        borderRadius: 999,
-        borderWidth: 1,
+        borderRadius: 16,
+        borderWidth: StyleSheet.hairlineWidth,
         borderColor: active ? theme.accent : theme.border,
         backgroundColor: active ? theme.accentSoft : theme.card,
         opacity: pressed ? 0.75 : 1,
       })}
     >
-      {icon ? <Ionicons name={icon} size={12} color={active ? theme.accentText : theme.muted} /> : null}
+      {icon || active ? <Ionicons name={icon ?? 'checkmark'} size={15} color={active ? theme.accentText : theme.muted} /> : null}
       <Text style={[styles.chipText, { color: active ? theme.accentText : theme.muted }]}>{label}</Text>
     </Pressable>
   );
@@ -252,7 +251,7 @@ export function SecRow({
   const { alignStart, isRTL } = useAppLang();
   return (
     <View style={[styles.secRow, style]}>
-      <Text style={[styles.secTitle, { color: theme.fg, textAlign: alignStart }]} numberOfLines={1}>
+      <Text accessibilityRole="header" style={[styles.secTitle, { color: theme.fg, textAlign: alignStart }]} numberOfLines={1}>
         {title}
       </Text>
       {action && onAction ? (
@@ -260,8 +259,7 @@ export function SecRow({
           onPress={onAction}
           accessibilityRole="button"
           accessibilityLabel={action}
-          hitSlop={8}
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, opacity: pressed ? 0.6 : 1 })}
+          style={({ pressed }) => ({ minHeight: 48, minWidth: 48, flexDirection: 'row', alignItems: 'center', gap: 2, opacity: pressed ? 0.6 : 1 })}
         >
           <Text style={[styles.seeAll, { color: theme.accentText }]}>{action}</Text>
           <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={13} color={theme.accentText} />
@@ -276,8 +274,8 @@ export function SecRow({
 /** `.row-item` — cover + title/sub + trailing node (duration text, play/check icon or chevron). */
 export function RowItem({
   uri,
-  size = 44,
-  radius = 9,
+  size = 48,
+  radius = 13,
   title,
   sub,
   end,
@@ -535,9 +533,10 @@ export function ActionBtn({
           alignItems: 'center',
           justifyContent: 'center',
           gap: 7,
-          minHeight: small ? 38 : 46,
+          minHeight: 48,
+          minWidth: 48,
           paddingHorizontal: variant === 'text' ? 8 : padH,
-          borderRadius: 999,
+          borderRadius: 16,
           backgroundColor: bg,
           borderWidth: variant === 'ghost' ? 1 : 0,
           borderColor: theme.border,
@@ -784,13 +783,13 @@ export const protoText = {
 const styles = StyleSheet.create({
   sHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 4 },
   sHeadTitle: { flex: 1, minWidth: 0 },
-  h1: { fontFamily: FONT.black, fontSize: 20, lineHeight: 27 },
-  h1Sub: { fontFamily: FONT.regular, fontSize: 11, lineHeight: 17, marginTop: 1 },
+  h1: { fontFamily: FONT.black, fontSize: 23, lineHeight: 33 },
+  h1Sub: { fontFamily: FONT.regular, fontSize: 12, lineHeight: 19, marginTop: 1 },
   headActions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   searchText: { flex: 1, fontFamily: FONT.regular, fontSize: 12.5 },
-  chipText: { fontFamily: FONT.bold, fontSize: 11 },
+  chipText: { fontFamily: FONT.bold, fontSize: 12 },
   secRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  secTitle: { fontFamily: FONT.bold, fontSize: 14, lineHeight: 20, flexShrink: 1 },
+  secTitle: { fontFamily: FONT.bold, fontSize: 17, lineHeight: 25, flexShrink: 1 },
   seeAll: { fontFamily: FONT.semi, fontSize: 11 },
   secTrailing: { fontFamily: FONT.regular, fontSize: 10 },
   rowItem: {
@@ -803,8 +802,8 @@ const styles = StyleSheet.create({
     minHeight: 58,
   },
   rowMain: { flex: 1, minWidth: 0 },
-  rowTitle: { fontFamily: FONT.semi, fontSize: 12.5, lineHeight: 18 },
-  rowSub: { fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 16 },
+  rowTitle: { fontFamily: FONT.semi, fontSize: 14, lineHeight: 21 },
+  rowSub: { fontFamily: FONT.regular, fontSize: 12, lineHeight: 18 },
   rowEnd: { fontFamily: FONT.medium, fontSize: 10.5, fontVariant: ['tabular-nums'] },
   railTitle: { fontFamily: FONT.bold, fontSize: 11.5, lineHeight: 17 },
   railSub: { fontFamily: FONT.regular, fontSize: 10, lineHeight: 15 },

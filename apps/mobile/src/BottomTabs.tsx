@@ -10,11 +10,7 @@ export type MobileTab = 'home' | 'explore' | 'library' | 'podcasts' | 'social';
 
 type IonName = React.ComponentProps<typeof Ionicons>['name'];
 
-/**
- * The five-tab navigation bar — the prototype's flat `.tabs` row:
- * muted outline glyphs, an accent text + 3px top marker for the active tab,
- * and a hairline border above. Every target clears the 44px touch minimum.
- */
+/** Inset dock with a filled active destination and stable tab widths. */
 export function BottomTabs({
   active,
   onChange,
@@ -36,68 +32,66 @@ export function BottomTabs({
     <View
       style={[
         styles.dock,
-        { borderTopColor: theme.border, paddingBottom: safeBottomInset(2) },
+        { paddingBottom: safeBottomInset(6) },
       ]}
     >
-      {tabs.map((t) => {
-        const isOn = active === t.key;
-        return (
-          <PressableScale
-            key={t.key}
-            onPress={() => onChange(t.key)}
-            accessibilityRole="tab"
-            accessibilityLabel={t.label}
-            accessibilityState={{ selected: isOn }}
-            scaleTo={0.94}
-            style={styles.tab}
-          >
-            <View style={[styles.marker, { backgroundColor: isOn ? theme.accent : 'transparent' }]} />
-            <Ionicons
-              name={isOn ? t.activeIcon : t.icon}
-              size={20}
-              color={isOn ? theme.accent : theme.muted}
-            />
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.tabLabel,
-                { color: isOn ? theme.accentText : theme.muted, fontFamily: isOn ? FONT.semi : FONT.medium },
-              ]}
+      <View style={[styles.tray, { backgroundColor: theme.card, borderColor: theme.border }]}>
+        {tabs.map((t) => {
+          const isOn = active === t.key;
+          return (
+            <PressableScale
+              key={t.key}
+              onPress={() => onChange(t.key)}
+              accessibilityRole="tab"
+              accessibilityLabel={t.label}
+              accessibilityState={{ selected: isOn }}
+              scaleTo={0.94}
+              style={[styles.tab, isOn && { backgroundColor: theme.accentSoft }]}
             >
-              {t.label}
-            </Text>
-          </PressableScale>
-        );
-      })}
+              <Ionicons
+                name={isOn ? t.activeIcon : t.icon}
+                size={22}
+                color={isOn ? theme.accentText : theme.muted}
+              />
+              <Text
+                numberOfLines={2}
+                style={[
+                  styles.tabLabel,
+                  { color: isOn ? theme.accentText : theme.muted, fontFamily: isOn ? FONT.semi : FONT.medium },
+                ]}
+              >
+                {t.label}
+              </Text>
+            </PressableScale>
+          );
+        })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   dock: {
+    paddingHorizontal: 10,
+  },
+  tray: {
     flexDirection: 'row',
-    paddingHorizontal: 2,
-    paddingTop: 5,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    padding: 4,
+    borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   tab: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 48,
-    paddingTop: 3,
-    paddingBottom: 2,
-    gap: 1,
-  },
-  marker: {
-    position: 'absolute',
-    top: 0,
-    width: 20,
-    height: 3,
-    borderRadius: 999,
+    minHeight: 56,
+    paddingVertical: 5,
+    borderRadius: 20,
+    gap: 2,
   },
   tabLabel: {
-    fontSize: 9.5,
+    fontSize: 11,
     textAlign: 'center',
   },
 });

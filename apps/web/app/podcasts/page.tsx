@@ -38,8 +38,7 @@ interface Episode {
   publishedAt: string | null;
   duration: number | null;
   coverUrl: string | null;
-  streamUrl: string | null;
-  trackId: string | null;
+  playable: boolean;
 }
 
 interface PlayData {
@@ -70,6 +69,8 @@ export default function PodcastsPage() {
   const { locale, t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
   const [tokenReady, setTokenReady] = useState(false);
+  const [query, setQuery] = useState('');
+  const [following, setFollowing] = useState(false);
   const [shows, setShows] = useState<Show[]>([]);
   const [showsStatus, setShowsStatus] = useState<ResourceStatus>('loading');
   const [showsError, setShowsError] = useState<string | null>(null);
@@ -190,6 +191,8 @@ export default function PodcastsPage() {
     playTrack(res.data.track);
   };
 
+  const matches = shows.filter((show) => (!following || subscribed.has(show.id)) &&
+    show.title.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <div id="main" className="jm-page">
       <header className="jm-page-head">
@@ -235,44 +238,15 @@ export default function PodcastsPage() {
       )}
       {showsStatus === 'ok' && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
 
-      <ul className="jm-list" style={{ marginBlockEnd: 24 }}>
-        {shows.map((show) => {
-          const isSubscribed = subscribed.has(show.id);
-          return (
-            <li key={show.id} className="jm-row" style={{ alignItems: 'flex-start', paddingBlock: 10 }}>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center', flex: 1, minWidth: 0 }}>
-                {/* Arbitrary cover hosts; `unoptimized` keeps the original URL. */}
-                <Image src={show.coverUrl ?? '/icon.svg'} alt="" width={48} height={48} unoptimized loading="lazy" style={cover} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <Link href={`/podcasts/${encodeURIComponent(show.id)}`} style={{ fontWeight: 600, color: 'inherit' }}>
-                    {show.title}
-                  </Link>
-                  {show.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{show.description}</div>}
-                  <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
-                    {num(show.episodeCount)} {tr('podEpisodeUnit')} · {sourceLabel(show.source, locale)}
-                    {selected?.id === show.id ? ` · ${tr('podShowing')}` : ''}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  <button type="button" onClick={() => void loadEpisodes(show)} className="jm-ctl">{tr('podEpisodes')}</button>
-                  <Link href={`/podcasts/offline?id=${encodeURIComponent(show.id)}`} className="jm-ctl jm-desktop-only">{tr('offlineAction')}</Link>
-                  <button
-                    type="button"
-                    onClick={() => void toggleSubscribe(show)}
-                    disabled={busy === show.id}
-                    aria-pressed={isSubscribed}
-                    className="jm-ctl"
-                    style={isSubscribed ? { color: 'var(--accent-text)', borderColor: 'var(--accent-text)' } : undefined}
-                  >
-                    {busy === show.id ? '…' : isSubscribed ? tr('unfollow') : tr('follow')}
-                  </button>
-                </div>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-
+      <div className="studio-filters">
+        <input type="search" placeholder={locale === 'fa' ? 'نام پادکست' : 'Podcast name'}
+          aria-label={locale === 'fa' ? 'جست‌وجوی پادکست' : 'Search podcasts'} value={query} onChange={e => setQuery(e.target.value)} />
+        {subscribed.size > 0 || following ? <button type="button" aria-pressed={following} onClick={() => setFollowing(!following)}>
+          {locale === 'fa' ? 'دنبال‌شده‌ها' : 'Following'}
+        </button> : null}
+        <span aria-live="polite">{num(matches.length)} {tr('navPodcasts')}</span>
+      </div>
+      {shows.length > 0 && !matches.length && <p>{tr('noResults')}</p>}
       {selected && (
         <section aria-label={tr('podEpisodesOf', { title: selected.title })}>
           <div className="jm-section-head">
@@ -313,8 +287,8 @@ export default function PodcastsPage() {
                   onClick={() => void play(episode)}
                   // A probed source stream is playable on its own; the API stamps
                   // streamCheckedAt for exactly that case.
-                  disabled={(!episode.trackId && !episode.streamUrl) || busy === episode.id}
-                  title={episode.trackId || episode.streamUrl ? tr('podLinkedTrack') : tr('podNoLinkedTrack')}
+                  disabled={!episode.playable || busy === episode.id}
+                  title={episode.playable ? tr('podLinkedTrack') : tr('podNoLinkedTrack')}
                   aria-label={`${tr('play')}: ${episode.title}`}
                   className="jm-ctl jm-ctl-icon"
                   style={busy === episode.id ? undefined : { background: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--on-accent)' }}
@@ -327,6 +301,44 @@ export default function PodcastsPage() {
           </ul>
         </section>
       )}
+      <ul className="studio-podcasts" style={{ marginBlockEnd: 24 }}>
+        {matches.map((show) => {
+          const isSubscribed = subscribed.has(show.id);
+          return (
+            <li key={show.id} className="jm-row" style={{ alignItems: 'flex-start', paddingBlock: 10 }}>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'center', flex: 1, minWidth: 0 }}>
+                {/* Arbitrary cover hosts; `unoptimized` keeps the original URL. */}
+                <Image src={show.coverUrl ?? '/icon.svg'} alt="" width={48} height={48} unoptimized loading="lazy" style={cover} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <Link href={`/podcasts/${encodeURIComponent(show.id)}`} style={{ fontWeight: 600, color: 'inherit' }}>
+                    {show.title}
+                  </Link>
+                  {show.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{show.description}</div>}
+                  <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
+                    {num(show.episodeCount)} {tr('podEpisodeUnit')} · {sourceLabel(show.source, locale)}
+                    {selected?.id === show.id ? ` · ${tr('podShowing')}` : ''}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <button type="button" onClick={() => void loadEpisodes(show)} className="jm-ctl">{tr('podEpisodes')}</button>
+                  <Link href={`/podcasts/offline?id=${encodeURIComponent(show.id)}`} className="jm-ctl jm-desktop-only">{tr('offlineAction')}</Link>
+                  <button
+                    type="button"
+                    onClick={() => void toggleSubscribe(show)}
+                    disabled={busy === show.id}
+                    aria-pressed={isSubscribed}
+                    className="jm-ctl"
+                    style={isSubscribed ? { color: 'var(--accent-text)', borderColor: 'var(--accent-text)' } : undefined}
+                  >
+                    {busy === show.id ? '…' : isSubscribed ? tr('unfollow') : tr('follow')}
+                  </button>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
     </div>
   );
 }

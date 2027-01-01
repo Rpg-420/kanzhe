@@ -5,6 +5,12 @@ const path = require('path');
 const projectRoot = __dirname;
 const workspaceRoot = path.resolve(projectRoot, '../..');
 
+// This app keeps its own Metro server root below. Expo's workspace-root
+// auto-detection makes the debug entry rewrite use the monorepo root and then
+// duplicates the app path; disabling it keeps debug entry and release bundling
+// both relative to the app folder.
+process.env.EXPO_NO_METRO_WORKSPACE_ROOT ??= '1';
+
 const config = getDefaultConfig(projectRoot);
 
 // Metro loads asset plugins with a plain CommonJS `require()` from its own

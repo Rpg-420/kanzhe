@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  useWindowDimensions,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -13,7 +15,10 @@ import type { Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { authHeader } from '../api';
 import { CoverArt } from '../CoverArt';
-import { EqualizerBars } from '../EqualizerBars';
+import * as SecureStore from 'expo-secure-store';
+import { homeFocus, homeSources, type HomeSource } from '../home-focus';
+import { homeLayoutSections, parseHomeLayout, toggleHomeSection, type HomeLayout, type HomeLayoutSection } from '../home-layout';
+import { ChipRow, FilterChip } from '../ui/proto';
 import { useAppLang } from '../i18n';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
 import { fetchCached, peekCache } from '../swr-cache';
@@ -65,13 +70,15 @@ interface DiscoverHomePayload {
   topGenres?: Array<{ genre: string; count: number }>;
 }
 
+const HOME_SOURCE_KEY = 'kanzhe.home.source.v1';
+const HOME_LAYOUT_KEY = 'kanzhe.home.layout.v1';
 const HOME_CACHE_KEY = '/api/v1/discover/home';
 const PLAYLISTS_CACHE_KEY = '/api/v1/playlists/discover';
 const ARTISTS_CACHE_KEY = '/api/v1/artists?limit=12&sort=popular';
 const RADIO_CACHE_KEY = '/api/v1/radio/stations';
 
-/** Horizontal cover rail card - the prototype's `.rail-card` (118px). */
-const RAIL_W = 118;
+/** Cover and skeleton share the same rail width. */
+const RAIL_W = 136;
 const ARTIST_W = 74;
 
 export interface HomeScreenProps {
@@ -117,11 +124,11 @@ function RailCard({
   const { theme } = useAppTheme();
   const { alignStart } = useAppLang();
   return (
-    <PressableScale onPress={onPress} style={styles.railCard} accessibilityLabel={title} accessibilityRole="button">
+    <PressableScale onPress={onPress} style={styles.railCard} accessibilityLabel={[title, subtitle].filter(Boolean).join(' · ')} accessibilityRole="button">
       <View style={[styles.railCover, active && { borderColor: theme.accent, borderWidth: 2 }]}>
         <CoverArt uri={uri} size={RAIL_W} radius={13} />
       </View>
-      <Text numberOfLines={1} style={[styles.railTitle, { color: active ? theme.accent : theme.fg, textAlign: alignStart }]}>
+      <Text numberOfLines={1} style={[styles.railTitle, { color: active ? theme.accentText : theme.fg, textAlign: alignStart }]}>
         {title}
       </Text>
       {subtitle ? (
@@ -347,6 +354,62 @@ export function HomeScreen({
   };
   const likedList = likedTracks ?? [];
 
+  const { width, fontScale } = useWindowDimensions();
+  const artSize = width < 360 || fontScale > 1.2 ? 88 : width >= 500 ? 160 : 124;
+  const [savedSource, setSavedSource] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [layout, setLayout] = useState<HomeLayout>(() => parseHomeLayout(null));
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  const [layoutSaveFailed, setLayoutSaveFailed] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    void SecureStore.getItemAsync(HOME_SOURCE_KEY).then(value => {
+      if (mounted) setSavedSource(current => current ?? value);
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+  useEffect(() => {
+    let mounted = true;
+    void SecureStore.getItemAsync(HOME_LAYOUT_KEY).then(value => {
+      if (mounted) setLayout(parseHomeLayout(value));
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+  async function updateLayout(next: HomeLayout) {
+    setLayout(next);
+    setLayoutSaveFailed(false);
+    try { await SecureStore.setItemAsync(HOME_LAYOUT_KEY, JSON.stringify(next)); }
+    catch { setLayoutSaveFailed(true); }
+  }
+  const sectionVisible = (id: HomeLayoutSection) => !layout.hidden.includes(id);
+  const layoutLabels: Record<HomeLayoutSection, string> = {
+    forYou: m.forYou, latest: m.latestTracks, continue: m.pickUpWhereLeft, albums: m.newAlbums,
+    artists: m.popularArtists, playlists: m.smartPlaylists, recent: m.homeContinueRow, moods: m.aiMixTitle,
+  };
+
+  async function chooseSource(key: HomeSource) {
+    setSavedSource(key);
+    setSaving(true);
+    setSaveFailed(false);
+    try { await SecureStore.setItemAsync(HOME_SOURCE_KEY, key); }
+    catch { setSaveFailed(true); }
+    finally { setSaving(false); }
+  }
+  const available = {
+    radio: Boolean(heroStation), latest: latestTracks.length > 0,
+    recent: recentHistory.length > 0, liked: likedList.length > 0,
+  };
+  const source = homeFocus(savedSource, available);
+  const sources = homeSources.filter(key => available[key]);
+  const labels = { radio: m.radioAction, latest: m.latestTracks, recent: m.quickRecent, liked: m.quickLiked };
+  const queues = { latest: latestTracks, recent: recentHistory, liked: likedList };
+  const featured = source && source !== 'radio' ? queues[source] : null;
+  const lead = featured ? featured[0] : heroStation?.currentTrack;
+  const title = featured && lead ? text(lead.title) : lang === 'fa' ? heroStation?.nameFa : heroStation?.nameEn;
+  const subtitle = lead ? text(featured ? lead.artistName : lead.title)
+    : lang === 'fa' ? heroStation?.subtitleFa : heroStation?.subtitleEn;
+
   const showMusic = filter === 'all' || filter === 'music';
   const showPlaylists = filter === 'all' || filter === 'playlists';
   const showAlbums = filter === 'all' || filter === 'albums';
@@ -422,10 +485,18 @@ export function HomeScreen({
           </View>
           <View style={stylesT.row}>
             <PressableScale
-              onPress={() => onOpenTab?.('explore')}
+              onPress={() => setLayoutOpen(true)}
               style={[stylesT.iconBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
               accessibilityRole="button"
-              accessibilityLabel={m.tabExplore}
+              accessibilityLabel={m.homeLayout}
+            >
+              <Ionicons name="options-outline" size={19} color={theme.fg} />
+            </PressableScale>
+            <PressableScale
+              onPress={onOpenSearch ?? (() => onOpenTab?.('explore'))}
+              style={[stylesT.iconBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
+              accessibilityRole="button"
+              accessibilityLabel={m.homeSearchPh}
             >
               <Ionicons name="search-outline" size={18} color={theme.fg} />
             </PressableScale>
@@ -452,127 +523,63 @@ export function HomeScreen({
           </View>
         ) : null}
 
-        {/* Search bar */}
-        <PressableScale
-          onPress={onOpenSearch}
-          style={[stylesT.searchBar, { backgroundColor: theme.card, borderColor: theme.border }]}
-          accessibilityRole="button"
-          accessibilityLabel={m.homeSearchPh}
-        >
-          <Ionicons name="search-outline" size={17} color={theme.muted} />
-          <Text numberOfLines={1} style={[stylesT.searchPh, { color: theme.muted, textAlign: dynAlign }]}>
-            {m.homeSearchPh}
-          </Text>
-        </PressableScale>
+        {source && (
+          <LinearGradient colors={[theme.accentSoft, theme.card]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+            style={[stylesT.heroCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <PressableScale disabled={heroLoading} accessibilityState={{ disabled: heroLoading }}
+              accessibilityLabel={[m.playAction, labels[source], title, subtitle].filter(Boolean).join(' · ')}
+              onPress={() => featured ? onPlayQueue(featured) : void playHeroStation()}
+              style={stylesT.heroRow}>
+              <View style={{ flex: 1, minWidth: 0, gap: 4, alignItems: 'flex-start' }}>
+                <Text style={[stylesT.caption, { color: theme.accentText, textAlign: dynAlign }]}>
+                  {featured ? `${labels[source]} · ${num(featured.length)}` : m.liveNow}
+                </Text>
+                <Text numberOfLines={2} style={[stylesT.heroTitle, { color: theme.fg, textAlign: dynAlign }]}>{title}</Text>
+                <Text numberOfLines={1} style={[stylesT.heroSub, { color: theme.muted, textAlign: dynAlign }]}>{subtitle}</Text>
+                <View style={[stylesT.heroPlay, { backgroundColor: theme.accent }]}>
+                  {heroLoading ? <ActivityIndicator color={theme.onAccent} /> : <Ionicons name="play" size={18} color={theme.onAccent} />}
+                  <Text style={[stylesT.caption, { color: theme.onAccent }]}>{m.playAction}</Text>
+                </View>
+              </View>
+              <CoverArt uri={absoluteUrl(lead?.coverUrl)} size={artSize} radius={16} />
+            </PressableScale>
+            {sources.length > 1 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={stylesT.options}
+                style={{ borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.border }}>
+                {sources.map(key => (
+                  <PressableScale key={key} disabled={saving || heroLoading} onPress={() => void chooseSource(key)}
+                    accessibilityState={{ selected: source === key, disabled: saving || heroLoading }}
+                    accessibilityLabel={`${m.homeSource}: ${labels[key]}`} style={stylesT.option}>
+                    {source === key && <Ionicons name="checkmark-circle" size={16} color={theme.accentText} />}
+                    <Text style={[stylesT.caption, { color: source === key ? theme.accentText : theme.muted }]}>{labels[key]}</Text>
+                  </PressableScale>
+                ))}
+              </ScrollView>
+            )}
+            {saveFailed && <Text accessibilityLiveRegion="polite" style={{ color: theme.danger, padding: SPACE.md, textAlign: dynAlign }}>{m.homeSaveFailed}</Text>}
+          </LinearGradient>
+        )}
 
-        {/* Filter chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={stylesT.chipsRow}>
+        <ChipRow>
           {([
             { key: 'all', label: m.filterAll },
             { key: 'music', label: m.filterMusic },
             { key: 'albums', label: m.filterAlbums },
             { key: 'playlists', label: m.filterPlaylists },
-          ] as const).map((pill) => {
-            const on = filter === pill.key;
-            return (
-              <PressableScale
-                key={pill.key}
-                onPress={() => setFilter(pill.key)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                style={[
-                  stylesT.chip,
-                  { backgroundColor: on ? theme.accentSoft : theme.card, borderColor: on ? theme.accent : theme.border },
-                ]}
-              >
-                <Text style={[stylesT.chipText, { color: on ? theme.accentText : theme.muted }]}>{pill.label}</Text>
-              </PressableScale>
-            );
-          })}
-        </ScrollView>
-
-        {/* Quick tiles (2 columns) */}
-        <View
-          style={stylesT.quickGrid}
-          onLayout={({ nativeEvent }) => {
-            const w = Math.round(nativeEvent.layout.width);
-            if (w > 0 && w !== quickGridW) setQuickGridW(w);
-          }}
-        >
-          {quickTiles.map((tile) => (
-            <PressableScale
-              key={tile.key}
-              onPress={tile.onPress}
-              accessibilityRole="button"
-              accessibilityLabel={tile.label}
-              style={[
-                stylesT.quickTile,
-                quickTileW ? { width: quickTileW } : null,
-                { backgroundColor: theme.card, borderColor: theme.border },
-              ]}
-            >
-              <View style={[stylesT.quickIcon, { backgroundColor: theme.accentSoft }]}>
-                <Ionicons name={tile.icon} size={17} color={theme.accentText} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={[stylesT.quickLabel, { color: theme.fg, textAlign: dynAlign }]}>{tile.label}</Text>
-                <Text numberOfLines={1} style={[stylesT.quickSub, { color: theme.muted, textAlign: dynAlign }]}>{tile.sub}</Text>
-              </View>
-            </PressableScale>
+          ] as const).map(pill => (
+            <FilterChip key={pill.key} label={pill.label} active={filter === pill.key} onPress={() => setFilter(pill.key)} />
           ))}
-        </View>
-
-        {/* Live radio hero */}
-        {heroStation ? (
-          <PressableScale
-            onPress={() => { void playHeroStation(); }}
-            style={[stylesT.heroCard, { backgroundColor: theme.card, borderColor: theme.border }]}
-            accessibilityRole="button"
-            accessibilityLabel={lang === 'fa' ? heroStation.nameFa : heroStation.nameEn}
-          >
-            <View style={stylesT.heroArt}>
-              {heroStation.currentTrack?.coverUrl ? (
-                <CoverArt uri={absoluteUrl(heroStation.currentTrack.coverUrl)} size={88} radius={13} />
-              ) : (
-                <View style={[stylesT.heroArtFallback, { backgroundColor: theme.accentSoft }]}>
-                  <Ionicons name="radio" size={34} color={theme.accentText} />
-                </View>
-              )}
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 4, alignItems: 'flex-start' }}>
-              <View style={[stylesT.livePill, { backgroundColor: theme.accentSoft }]}>
-                <View style={[stylesT.liveDot, { backgroundColor: theme.accent }]} />
-                <Text style={[stylesT.livePillText, { color: theme.accentText }]}>{m.liveNow}</Text>
-                <EqualizerBars playing bars={5} size={10} color={theme.accentText} />
-              </View>
-              <Text numberOfLines={1} style={[stylesT.heroTitle, { color: theme.fg, textAlign: dynAlign }]}>
-                {lang === 'fa' ? heroStation.nameFa : heroStation.nameEn}
-              </Text>
-              <Text numberOfLines={1} style={[stylesT.heroSub, { color: theme.muted, textAlign: dynAlign }]}>
-                {heroStation.currentTrack
-                  ? text(heroStation.currentTrack.title)
-                  : (lang === 'fa' ? heroStation.subtitleFa : heroStation.subtitleEn)}
-              </Text>
-            </View>
-            <View style={[stylesT.heroPlay, { backgroundColor: theme.accent }]}>
-              {heroLoading ? (
-                <ActivityIndicator size="small" color={theme.onAccent} />
-              ) : (
-                <Ionicons name="play" size={16} color={theme.onAccent} />
-              )}
-            </View>
-          </PressableScale>
-        ) : null}
+        </ChipRow>
 
         {/* For you */}
-        {showMusic && (
+        {showMusic && sectionVisible('forYou') && (
           <View style={stylesT.section}>
             <View style={stylesT.secRow}>
               <Text style={[stylesT.secTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.forYou}</Text>
               {onOpenTab ? (
                 <PressableScale onPress={() => onOpenTab('explore')} style={stylesT.seeAll} accessibilityRole="button" accessibilityLabel={m.seeAll}>
                   <Text style={[stylesT.seeAllText, { color: theme.accentText }]}>{m.seeAll}</Text>
-                  <Ionicons name="chevron-back" size={13} color={theme.accentText} />
+                  <Ionicons name={lang === 'fa' ? 'chevron-back' : 'chevron-forward'} size={13} color={theme.accentText} />
                 </PressableScale>
               ) : null}
             </View>
@@ -591,9 +598,9 @@ export function HomeScreen({
               </ScrollView>
             ) : tracks.length === 0 ? (
               <View style={stylesT.skeletons}>
-                <Skeleton height={118} width={118} radius={13} />
-                <Skeleton height={118} width={118} radius={13} />
-                <Skeleton height={118} width={118} radius={13} />
+                <Skeleton height={RAIL_W} width={RAIL_W} radius={13} />
+                <Skeleton height={RAIL_W} width={RAIL_W} radius={13} />
+                <Skeleton height={RAIL_W} width={RAIL_W} radius={13} />
               </View>
             ) : (
               <EmptyState
@@ -607,15 +614,47 @@ export function HomeScreen({
           </View>
         )}
 
+        {filter === 'all' && (
+          <View
+            style={stylesT.quickGrid}
+            onLayout={({ nativeEvent }) => {
+              const w = Math.round(nativeEvent.layout.width);
+              if (w > 0 && w !== quickGridW) setQuickGridW(w);
+            }}
+          >
+            {quickTiles.map((tile) => (
+              <PressableScale
+                key={tile.key}
+                onPress={tile.onPress}
+                accessibilityRole="button"
+                accessibilityLabel={`${tile.label} · ${tile.sub}`}
+                style={[
+                  stylesT.quickTile,
+                  quickTileW ? { width: quickTileW } : null,
+                  { backgroundColor: theme.card, borderColor: theme.border },
+                ]}
+              >
+                <View style={[stylesT.quickIcon, { backgroundColor: theme.accentSoft }]}>
+                  <Ionicons name={tile.icon} size={17} color={theme.accentText} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={[stylesT.quickLabel, { color: theme.fg, textAlign: dynAlign }]}>{tile.label}</Text>
+                  <Text numberOfLines={1} style={[stylesT.quickSub, { color: theme.muted, textAlign: dynAlign }]}>{tile.sub}</Text>
+                </View>
+              </PressableScale>
+            ))}
+          </View>
+        )}
+
         {/* Latest tracks */}
-        {showMusic && latestTracks.length > 0 && (
+        {showMusic && sectionVisible('latest') && latestTracks.length > 0 && (
           <View style={stylesT.section}>
             <View style={stylesT.secRow}>
               <Text style={[stylesT.secTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.latestTracks}</Text>
               {onOpenTab ? (
                 <PressableScale onPress={() => onOpenTab('explore')} style={stylesT.seeAll} accessibilityRole="button" accessibilityLabel={m.seeAll}>
                   <Text style={[stylesT.seeAllText, { color: theme.accentText }]}>{m.seeAll}</Text>
-                  <Ionicons name="chevron-back" size={13} color={theme.accentText} />
+                  <Ionicons name={lang === 'fa' ? 'chevron-back' : 'chevron-forward'} size={13} color={theme.accentText} />
                 </PressableScale>
               ) : null}
             </View>
@@ -634,7 +673,7 @@ export function HomeScreen({
           </View>
         )}
 
-        {showMusic && continueRails.length > 0 && (
+        {showMusic && sectionVisible('continue') && continueRails.length > 0 && (
           <View style={stylesT.section}>
             <View style={stylesT.secRow}>
               <Text style={[stylesT.secTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.pickUpWhereLeft}</Text>
@@ -655,14 +694,14 @@ export function HomeScreen({
         )}
 
         {/* New albums */}
-        {showAlbums && newAlbums.length > 0 && (
+        {showAlbums && sectionVisible('albums') && newAlbums.length > 0 && (
           <View style={stylesT.section}>
             <View style={stylesT.secRow}>
               <Text style={[stylesT.secTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.newAlbums}</Text>
               {onOpenTab ? (
                 <PressableScale onPress={() => onOpenTab('library')} style={stylesT.seeAll} accessibilityRole="button" accessibilityLabel={m.seeAll}>
                   <Text style={[stylesT.seeAllText, { color: theme.accentText }]}>{m.seeAll}</Text>
-                  <Ionicons name="chevron-back" size={13} color={theme.accentText} />
+                  <Ionicons name={lang === 'fa' ? 'chevron-back' : 'chevron-forward'} size={13} color={theme.accentText} />
                 </PressableScale>
               ) : null}
             </View>
@@ -688,14 +727,14 @@ export function HomeScreen({
         )}
 
         {/* Popular artists */}
-        {showMusic && artists.length > 0 && (
+        {showMusic && sectionVisible('artists') && artists.length > 0 && (
           <View style={stylesT.section}>
             <View style={stylesT.secRow}>
               <Text style={[stylesT.secTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.popularArtists}</Text>
               {onOpenTab ? (
                 <PressableScale onPress={() => onOpenTab('explore')} style={stylesT.seeAll} accessibilityRole="button" accessibilityLabel={m.seeAll}>
                   <Text style={[stylesT.seeAllText, { color: theme.accentText }]}>{m.seeAll}</Text>
-                  <Ionicons name="chevron-back" size={13} color={theme.accentText} />
+                  <Ionicons name={lang === 'fa' ? 'chevron-back' : 'chevron-forward'} size={13} color={theme.accentText} />
                 </PressableScale>
               ) : null}
             </View>
@@ -723,14 +762,14 @@ export function HomeScreen({
         )}
 
         {/* Smart playlists (pod-wide style rows) */}
-        {showPlaylists && smartPlaylists.length > 0 && (
+        {showPlaylists && sectionVisible('playlists') && smartPlaylists.length > 0 && (
           <View style={stylesT.section}>
             <View style={stylesT.secRow}>
               <Text style={[stylesT.secTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.smartPlaylists}</Text>
               {onOpenTab ? (
                 <PressableScale onPress={() => onOpenTab('library')} style={stylesT.seeAll} accessibilityRole="button" accessibilityLabel={m.seeAll}>
                   <Text style={[stylesT.seeAllText, { color: theme.accentText }]}>{m.seeAll}</Text>
-                  <Ionicons name="chevron-back" size={13} color={theme.accentText} />
+                  <Ionicons name={lang === 'fa' ? 'chevron-back' : 'chevron-forward'} size={13} color={theme.accentText} />
                 </PressableScale>
               ) : null}
             </View>
@@ -764,14 +803,14 @@ export function HomeScreen({
         )}
 
         {/* Continue listening row list */}
-        {showMusic && recentHistory.length > 0 && (
+        {showMusic && sectionVisible('recent') && recentHistory.length > 0 && (
           <View style={stylesT.section}>
             <View style={stylesT.secRow}>
               <Text style={[stylesT.secTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.homeContinueRow}</Text>
               {onOpenTab ? (
                 <PressableScale onPress={() => onOpenTab('library')} style={stylesT.seeAll} accessibilityRole="button" accessibilityLabel={m.seeAll}>
                   <Text style={[stylesT.seeAllText, { color: theme.accentText }]}>{m.seeAll}</Text>
-                  <Ionicons name="chevron-back" size={13} color={theme.accentText} />
+                  <Ionicons name={lang === 'fa' ? 'chevron-back' : 'chevron-forward'} size={13} color={theme.accentText} />
                 </PressableScale>
               ) : null}
             </View>
@@ -801,7 +840,7 @@ export function HomeScreen({
         )}
 
         {/* AI mood mix studio — gradient hero card matching the redesign */}
-        {showPlaylists && (
+        {showPlaylists && sectionVisible('moods') && (
           <LinearGradient
             colors={[theme.accentSoft, theme.card]}
             start={{ x: 1, y: 0 }}
@@ -867,6 +906,43 @@ export function HomeScreen({
           </LinearGradient>
         )}
       </ScrollView>
+      <Modal visible={layoutOpen} transparent animationType="slide" onRequestClose={() => setLayoutOpen(false)}>
+        <View style={[stylesT.sheetBackdrop, { backgroundColor: 'rgba(0,0,0,0.55)' }]}>
+          <View style={[stylesT.layoutSheet, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
+            <View style={stylesT.sheetHead}>
+              <Text style={[stylesT.sheetTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.homeLayout}</Text>
+              <PressableScale onPress={() => setLayoutOpen(false)} style={stylesT.sheetClose} accessibilityRole="button" accessibilityLabel={m.closeAction}>
+                <Ionicons name="close" size={22} color={theme.fg} />
+              </PressableScale>
+            </View>
+            <Text style={[stylesT.sheetHint, { color: theme.muted, textAlign: dynAlign }]}>{m.homeLayoutHint}</Text>
+            <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
+              {homeLayoutSections.map(id => {
+                const visible = sectionVisible(id);
+                return (
+                  <PressableScale key={id} onPress={() => void updateLayout(toggleHomeSection(layout, id))}
+                    accessibilityRole="button" accessibilityState={{ selected: visible }}
+                    style={[stylesT.layoutRow, { borderColor: theme.border, backgroundColor: theme.card }]}>
+                    <View style={[stylesT.layoutCheck, { borderColor: visible ? theme.accent : theme.border, backgroundColor: visible ? theme.accentSoft : 'transparent' }]}>
+                      {visible ? <Ionicons name="checkmark" size={16} color={theme.accentText} /> : null}
+                    </View>
+                    <Text style={[stylesT.layoutLabel, { color: theme.fg, textAlign: dynAlign }]}>{layoutLabels[id]}</Text>
+                  </PressableScale>
+                );
+              })}
+            </ScrollView>
+            {layoutSaveFailed ? <Text accessibilityLiveRegion="polite" style={[stylesT.sheetHint, { color: theme.danger, textAlign: dynAlign }]}>{m.homeSaveFailed}</Text> : null}
+            <View style={stylesT.layoutFooter}>
+              <PressableScale onPress={() => void updateLayout({ hidden: [] })} style={[stylesT.layoutBtn, { borderColor: theme.border }]} accessibilityRole="button" accessibilityLabel={m.homeLayoutReset}>
+                <Text style={[stylesT.caption, { color: theme.muted }]}>{m.homeLayoutReset}</Text>
+              </PressableScale>
+              <PressableScale onPress={() => setLayoutOpen(false)} style={[stylesT.layoutBtn, { backgroundColor: theme.accent, borderColor: theme.accent }]} accessibilityRole="button" accessibilityLabel={m.closeAction}>
+                <Text style={[stylesT.caption, { color: theme.onAccent }]}>{m.closeAction}</Text>
+              </PressableScale>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -874,8 +950,8 @@ export function HomeScreen({
 const styles = StyleSheet.create({
   railCard: { width: RAIL_W, gap: 6 },
   railCover: { width: RAIL_W, height: RAIL_W, borderRadius: 13, borderWidth: 1, borderColor: 'transparent' },
-  railTitle: { fontSize: 11.5, fontFamily: FONT.bold },
-  railSub: { fontSize: 10, fontFamily: FONT.regular, marginTop: -3 },
+  railTitle: { fontSize: 13, fontFamily: FONT.bold },
+  railSub: { fontSize: 12, fontFamily: FONT.regular, marginTop: -3 },
 });
 
 const createStyles = () => StyleSheet.create({
@@ -888,48 +964,25 @@ const createStyles = () => StyleSheet.create({
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   helloRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 4 },
-  helloTitle: { fontSize: 21, fontFamily: FONT.black, lineHeight: 27 },
+  helloTitle: { fontSize: 23, fontFamily: FONT.black, lineHeight: 33 },
   helloSub: { fontSize: 11.5, fontFamily: FONT.regular, marginTop: 1 },
   iconBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatar: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { fontSize: 15, fontFamily: FONT.black },
   refreshNote: { fontSize: 11.5, fontFamily: FONT.semi },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    minHeight: 44,
-    paddingHorizontal: 13,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  searchPh: { fontSize: 12.5, fontFamily: FONT.regular, flex: 1 },
-  // flexGrow makes the content fill the viewport so Android's
-  // HorizontalScrollView lays the RTL chips from the right edge.
-  chipsRow: { gap: 6, paddingBottom: 2, alignItems: 'center', flexGrow: 1 },
-  chip: {
-    height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipText: { fontSize: 11, fontFamily: FONT.bold },
   quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   quickTile: {
     flexDirection: 'row',
@@ -950,43 +1003,18 @@ const createStyles = () => StyleSheet.create({
   },
   quickLabel: { fontSize: 11.5, fontFamily: FONT.bold },
   quickSub: { fontSize: 10, fontFamily: FONT.regular, marginTop: 1 },
-  heroCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-    padding: 13,
-    borderRadius: 17,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  heroArt: { width: 88, height: 88, borderRadius: 13, overflow: 'hidden' },
-  heroArtFallback: { width: 88, height: 88, alignItems: 'center', justifyContent: 'center' },
-  livePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  liveDot: { width: 5, height: 5, borderRadius: 999 },
-  livePillText: { fontSize: 9.5, fontFamily: FONT.black },
-  heroTitle: { fontSize: 14.5, fontFamily: FONT.black },
-  heroSub: { fontSize: 10.5, fontFamily: FONT.regular },
-  heroPlay: {
-    position: 'absolute',
-    end: 13,
-    bottom: 13,
-    width: 40,
-    height: 40,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  heroCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 24, overflow: 'hidden' },
+  heroRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.md, padding: SPACE.lg },
+  caption: { fontFamily: FONT.bold, fontSize: 12 },
+  heroTitle: { fontFamily: FONT.black, fontSize: 21 },
+  heroSub: { fontFamily: FONT.medium, fontSize: 13 },
+  heroPlay: { flexDirection: 'row', marginTop: SPACE.sm, borderRadius: 999, minHeight: 48, paddingHorizontal: SPACE.md, gap: SPACE.xs, alignItems: 'center' },
+  options: { paddingHorizontal: SPACE.sm, flexGrow: 1 },
+  option: { flexDirection: 'row', alignItems: 'center', minHeight: 48, justifyContent: 'center', gap: SPACE.xs, paddingHorizontal: SPACE.sm },
   section: { gap: 10 },
   secRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 2 },
-  secTitle: { fontSize: 14.5, fontFamily: FONT.bold, flexShrink: 1 },
-  seeAll: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 32, paddingHorizontal: 4 },
+  secTitle: { fontSize: 17, fontFamily: FONT.bold, flexShrink: 1 },
+  seeAll: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 48, paddingHorizontal: 4 },
   seeAllText: { fontSize: 11, fontFamily: FONT.semi },
   rail: { gap: 10, paddingBottom: 2, paddingHorizontal: 1 },
   artistRail: { gap: 12, paddingBottom: 2, paddingHorizontal: 1 },
@@ -1033,8 +1061,8 @@ const createStyles = () => StyleSheet.create({
   aiCard: { padding: 16, borderRadius: 20, borderWidth: 1, gap: 14, overflow: 'hidden' },
   aiHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   aiIconBadge: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1051,7 +1079,7 @@ const createStyles = () => StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 10,
-    minHeight: 46,
+    minHeight: 48,
     borderRadius: 14,
     borderWidth: 1,
   },
@@ -1064,4 +1092,15 @@ const createStyles = () => StyleSheet.create({
   },
   moodChipText: { fontSize: 12, fontFamily: FONT.bold, flex: 1 },
   skeletons: { flexDirection: 'row', gap: 10 },
+  sheetBackdrop: { flex: 1, justifyContent: 'flex-end' },
+  layoutSheet: { borderTopLeftRadius: 26, borderTopRightRadius: 26, borderWidth: 1, padding: SPACE.lg, paddingBottom: SPACE.xl, gap: SPACE.sm },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.sm },
+  sheetTitle: { fontSize: 18, fontFamily: FONT.black, flex: 1 },
+  sheetClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
+  sheetHint: { fontSize: 12, fontFamily: FONT.regular, lineHeight: 20 },
+  layoutRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.sm, minHeight: 52, paddingHorizontal: SPACE.md, marginTop: SPACE.xs, borderRadius: 15, borderWidth: StyleSheet.hairlineWidth },
+  layoutCheck: { width: 24, height: 24, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  layoutLabel: { fontSize: 13, fontFamily: FONT.semi, flex: 1 },
+  layoutFooter: { flexDirection: 'row', gap: SPACE.sm, marginTop: SPACE.sm },
+  layoutBtn: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 15, borderWidth: 1 },
 });

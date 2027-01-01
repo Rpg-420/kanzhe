@@ -1,10 +1,11 @@
 'use client';
 
+import studio from '../catalog-studio.module.css';
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { formatDuration } from '@kanzhe/core';
-import { btnGhost as btnGhostToken, field, surface } from '@kanzhe/ui';
+import { btnGhost as btnGhostToken, field } from '@kanzhe/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { useResource } from '../use-resource';
 import { api } from '../api';
@@ -51,7 +52,7 @@ export default function AlbumsDirectoryPage() {
   }
 
   return (
-    <div id="main" className="jm-page">
+    <div id="main" className={`jm-page ${studio.browse}`}>
       <header className="jm-page-head">
         <div>
           <h1 className="jm-page-title">{tr('topNavAlbums')}</h1>
@@ -64,7 +65,7 @@ export default function AlbumsDirectoryPage() {
         </span>
       </header>
 
-      <div className="jm-tbar">
+      <div className={`jm-tbar ${studio.search}`}>
         <input
           type="text"
           value={search}
@@ -74,6 +75,7 @@ export default function AlbumsDirectoryPage() {
           className="jm-tbar-field"
           style={{ ...field, width: '100%' }}
         />
+        {search && <button className="jm-ctl" type="button" onClick={() => setSearch('')}>{tr('archiveClearFilters')}</button>}
       </div>
 
       <div className="jm-section-head">
@@ -97,15 +99,14 @@ export default function AlbumsDirectoryPage() {
             <p>{tr('albumsEmptyHint')}</p>
           </div>
         ) : (
-          <div className="jm-album-grid">
+          <div className={`jm-album-grid ${studio.shelf}`}>
             {albums.map((album) => (
               <Link
                 key={`${album.albumTitle}-${album.artistName}`}
                 href={`/album?title=${encodeURIComponent(album.albumTitle)}&artist=${encodeURIComponent(album.artistName)}`}
-                className="jm-magic-card"
-                style={{ ...surface, marginBottom: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, textDecoration: 'none' }}
+                className={`jm-magic-card ${studio.release}`}
               >
-                <div style={{ position: 'relative', width: '100%', aspectRatio: '1/1', borderRadius: 10, overflow: 'hidden', background: 'var(--border)' }}>
+                <div className={studio.jacket}>
                   <Image
                     src={album.coverUrl ?? '/icon.svg'}
                     alt=""
@@ -114,17 +115,13 @@ export default function AlbumsDirectoryPage() {
                     style={{ objectFit: 'cover' }}
                   />
                 </div>
-                <div style={{ fontWeight: 700, fontSize: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {album.albumTitle}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {album.artistName}
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                <strong><bdi>{album.albumTitle}</bdi></strong>
+                <span><bdi>{album.artistName}</bdi></span>
+                <small>
                   {tr('albumsTrackCount', { n: num(album.trackCount) })}
                   {album.releaseYear ? ` · ${num(album.releaseYear)}` : ''}
                   {album.totalDuration > 0 ? ` · ${formatDuration(album.totalDuration, locale)}` : ''}
-                </div>
+                </small>
               </Link>
             ))}
           </div>
