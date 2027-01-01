@@ -23,6 +23,8 @@ export interface AppRelease {
   apkUrl32: string | null;
   /** Universal build, for anything unusual. */
   apkUrlUniversal: string | null;
+  /** Android App Bundle for store uploads (Google Play / Bazaar / Myket). */
+  aabUrl: string | null;
   sha256: string | null;
   sizeBytes: number | null;
   notes: string | null;
@@ -46,6 +48,7 @@ export async function readPublishedRelease(): Promise<AppRelease | null> {
       apkUrl: parsed.apkUrl ?? null,
       apkUrl32: parsed.apkUrl32 ?? null,
       apkUrlUniversal: parsed.apkUrlUniversal ?? null,
+      aabUrl: parsed.aabUrl ?? null,
       sha256: parsed.sha256 ?? null,
       sizeBytes: Number(parsed.sizeBytes) || null,
       notes: parsed.notes ?? null,

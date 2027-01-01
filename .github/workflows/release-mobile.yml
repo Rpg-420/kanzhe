@@ -43,8 +43,7 @@ jobs:
           mkdir verified
           cd verified
           cp ../releases/android/0.9.49.sha256 SHA256SUMS
-          for abi in arm64 v7a universal; do
-            file="kanzhe-mobile-122-0.9.49-$abi.apk"
+          for file in kanzhe-mobile-122-0.9.49-arm64.apk kanzhe-mobile-122-0.9.49-v7a.apk kanzhe-mobile-122-0.9.49-universal.apk kanzhe-mobile-122-0.9.49.aab; do
             curl --retry 3 --max-time 240 -fsS "https://kanzhe.ir/downloads/$file" -o "$file"
           done
           sha256sum -c SHA256SUMS
@@ -54,7 +53,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title 'Kanzhe Android 0.9.49' --notes 'اتاق شنیدن با لینک دعوت، مدیریت دقیق فضای آفلاین و بازطراحی خانه. برای بیشتر گوشی‌ها نسخهٔ arm64 را انتخاب کنید.' \
-            verified/*.apk verified/SHA256SUMS
+            verified/*.apk verified/*.aab verified/SHA256SUMS
 
   release:
     if: github.event_name != 'push' || github.ref_name != 'mobile-v0.9.49'

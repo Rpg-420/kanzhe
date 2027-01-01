@@ -142,12 +142,24 @@ for (const a of artifacts) {
   console.log(`• ${a.kind.padEnd(9)} ${(a.bytes / 1024 / 1024).toFixed(1)}MB  ${a.sha256.slice(0, 12)}…`);
 }
 
+const aabFile = join(AAB_DIR, 'app-release.aab');
+const hasAab = existsSync(aabFile);
+const aabRemote = `kanzhe-mobile-${versionSlug}.aab`;
+let aabBytes = 0;
+let aabSha = '';
+if (hasAab) {
+  aabBytes = statSync(aabFile).size;
+  aabSha = sha256(aabFile);
+  console.log(`• aab       ${(aabBytes / 1024 / 1024).toFixed(1)}MB  ${aabSha.slice(0, 12)}…`);
+}
+
 const release = {
   versionCode,
   versionName,
   apkUrl: `${CDN_BASE}/${artifacts[0].remote}`,
   apkUrl32: `${CDN_BASE}/${artifacts[1].remote}`,
   apkUrlUniversal: `${CDN_BASE}/${artifacts[2].remote}`,
+  ...(hasAab ? { aabUrl: `${CDN_BASE}/${aabRemote}` } : {}),
   sha256: artifacts[0].sha256,
   sizeBytes: artifacts[0].bytes,
   notes: NOTES || null,
@@ -199,11 +211,40 @@ for (const a of artifacts) {
   if (!ok) throw new Error(`آپلود ${a.kind} بعد از ۴ تلاش کامل نشد`);
 }
 
+if (hasAab) {
+  const remoteTmp = `${DEPLOY_DIR}/${aabRemote}.tmp`;
+  let have = '';
+  try {
+    have = sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "sha256sum ${DEPLOY_DIR}/${aabRemote} 2>/dev/null || true"`).trim().split(/\s+/)[0];
+  } catch { /* fall through to upload */ }
+  if (have && have === aabSha) {
+    console.log('• aab از قبل روی سرور است ✓');
+  } else {
+    let ok = false;
+    const localAab = aabFile.replace(/\\/g, '/');
+    for (let attempt = 1; attempt <= 4 && !ok; attempt += 1) {
+      try {
+        sh(`scp -o ConnectTimeout=40 -o BatchMode=yes -o ServerAliveInterval=15 "${localAab}" ${DEPLOY_HOST}:${remoteTmp}`);
+        const remoteHash = sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "sha256sum ${remoteTmp}"`).trim().split(/\s+/)[0];
+        if (remoteHash === aabSha) {
+          sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "mv ${remoteTmp} ${DEPLOY_DIR}/${aabRemote}"`);
+          ok = true;
+          console.log('• آپلود aab ✓');
+        }
+      } catch (err) {
+        console.warn(`• آپلود aab خطا (تلاش ${attempt}): ${err.message.split('\n')[0]}`);
+      }
+    }
+    if (!ok) throw new Error('آپلود aab بعد از ۴ تلاش کامل نشد');
+  }
+}
+
 // Stable alias names (used by /install, the footer and older links) are hard
 // links to the versioned artifacts in the same directory: no extra disk space,
 // and the alias always points at the exact bytes just verified. `ln -f` replaces
 // an existing file or symlink atomically on the server filesystem.
-const aliasLinks = artifacts.map((a) => `ln -f '${DEPLOY_DIR}/${a.remote}' '${DEPLOY_DIR}/${a.alias}'`).join(' && ');
+const aliasLinks = artifacts.map((a) => `ln -f '${DEPLOY_DIR}/${a.remote}' '${DEPLOY_DIR}/${a.alias}'`).join(' && ')
+  + (hasAab ? ` && ln -f '${DEPLOY_DIR}/${aabRemote}' '${DEPLOY_DIR}/kanzhe-mobile.aab'` : '');
 sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "set -e; ${aliasLinks}"`);
 console.log('• aliasهای ثابت به‌روز شدند');
 
@@ -213,15 +254,5 @@ writeFileSync(join(ROOT, 'release.json'), JSON.stringify(release, null, 2));
 // JSON or this complete JSON, never a half-written file.
 sh(`scp -o BatchMode=yes "${join(ROOT, 'release.json').replace(/\\/g, '/')}" ${DEPLOY_HOST}:${DEPLOY_DIR}/release.json.tmp`);
 sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "mv ${DEPLOY_DIR}/release.json.tmp ${DEPLOY_DIR}/release.json && mkdir -p ${RELEASE_META_DIR} && cp ${DEPLOY_DIR}/release.json ${RELEASE_META_DIR}/release.json.tmp && mv ${RELEASE_META_DIR}/release.json.tmp ${RELEASE_META_DIR}/release.json"`);
-
-// Optional Play-ready bundle (AAB) — not required for sideloading, but the same
-// signed artifacts are what a store upload needs later.
-if (existsSync(AAB_DIR)) {
-  const aab = join(AAB_DIR, 'app-release.aab');
-  if (existsSync(aab)) {
-    sh(`scp -o BatchMode=yes "${aab.replace(/\\/g, '/')}" ${DEPLOY_HOST}:${DEPLOY_DIR}/kanzhe-mobile.aab`).toString();
-    console.log(`• AAB آپلود شد (${(statSync(aab).size / 1024 / 1024).toFixed(1)}MB)`);
-  }
-}
 
 console.log(`\n✅ ${versionName} منتشر شد — ${release.apkUrl}`);
