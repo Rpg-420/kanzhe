@@ -42,6 +42,13 @@ export const MOBILE_STRINGS = {
   joinRoom: 'پیوستن',
   roomJoined: 'به اتاق پیوستی',
   roomJoinFailed: 'پیوستن به اتاق نشد — کد را چک کن',
+  roomActionFailed: 'انجام نشد — دوباره تلاش کن',
+  roomNextForbidden: 'فقط میزبان یا اضافه‌کنندهٔ آهنگ می‌تواند بعدی را بزند',
+  roomQueueEmpty: 'صف اتاق خالی است',
+  roomNotIn: 'اول وارد یک اتاق شو',
+  roomAddedToQueue: 'به صف اتاق اضافه شد',
+  roomAddFailed: 'افزودن به صف اتاق نشد',
+  roomQueueFull: 'صف اتاق پر است (حداکثر ۱۰۰ آهنگ)',
   // Offline action queue: an action is saved locally and replayed on reconnect.
   savedOffline: 'بدون اتصال — عملیات ذخیره شد و پس از اتصال ارسال می‌شود',
   replayDone: 'عملیات ذخیره‌شده ارسال شد',

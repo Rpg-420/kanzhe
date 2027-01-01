@@ -2,7 +2,7 @@
  * Presentational "listen together" section — prototype room-hero / reaction pill
  * / queue-row styling. All actions remain driven by the parent (real room API).
  */
-import { useMemo, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ROOM_REACTIONS, type RoomReactionId } from '@kanzhe/core';
 import { Ionicons } from './ui/Icon';
@@ -11,12 +11,15 @@ import { formatAppString, inputTextStyle, useAppLang } from './i18n';
 import { useAppTheme } from './theme';
 import { FONT } from './ui/tokens';
 import type { RoomSummary } from './types';
+import type { RoomChatMessage, RoomLiveReaction } from './features/social/rooms-ws';
 
 export interface PartyQueueEntry {
   id: string;
   trackTitle: string;
   artistName: string;
   votes: number;
+  addedById?: string;
+  voted?: boolean;
 }
 
 export interface RoomPanelProps {
@@ -28,6 +31,14 @@ export interface RoomPanelProps {
   partyQueue?: PartyQueueEntry[];
   /** Live member count pushed over the room WebSocket; falls back to the listed count. */
   liveMembers?: number | null;
+  /** Recent room chat messages, oldest first. */
+  messages?: RoomChatMessage[];
+  /** Ephemeral live reactions pushed by the room hub. */
+  liveReactions?: RoomLiveReaction[];
+  /** Current listener id, used to align own chat messages. */
+  userId?: string | null;
+  /** Host, or adder of the front item, may advance the shared queue. */
+  canAdvance?: boolean;
   onToggle: (next: boolean) => void;
   onChangeCode: (code: string) => void;
   onJoin: () => void;
@@ -35,6 +46,8 @@ export interface RoomPanelProps {
   onLeave?: () => void;
   onReact?: (emoji: string) => void;
   onVote?: (itemId: string) => void;
+  onSendChat?: (body: string) => void | Promise<boolean>;
+  onAdvance?: () => void;
 }
 
 type IonName = ComponentProps<typeof Ionicons>['name'];
@@ -53,12 +66,34 @@ const REACTION_ICONS: Record<RoomReactionId, IonName> = {
 };
 
 export function RoomPanel({
-  rooms, showRooms, roomCode, activeRoomId, activeRoomCode, partyQueue, liveMembers, onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote,
+  rooms, showRooms, roomCode, activeRoomId, activeRoomCode, partyQueue, liveMembers,
+  messages, liveReactions, userId, canAdvance,
+  onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote, onSendChat, onAdvance,
 }: RoomPanelProps) {
   const { theme } = useAppTheme();
   const { lang, alignStart, m, num, text } = useAppLang();
   const fa = lang === 'fa';
   const [lastReaction, setLastReaction] = useState<IonName | null>(null);
+  const [chatDraft, setChatDraft] = useState('');
+  const [sendingChat, setSendingChat] = useState(false);
+
+  // A different room starts with an empty composer; the draft belongs to the
+  // room it was typed in.
+  useEffect(() => {
+    setChatDraft('');
+  }, [activeRoomId]);
+
+  const submitChat = async () => {
+    const body = chatDraft.trim();
+    if (!body || sendingChat || !onSendChat) return;
+    setSendingChat(true);
+    try {
+      const sent = await onSendChat(body);
+      if (sent !== false) setChatDraft('');
+    } finally {
+      setSendingChat(false);
+    }
+  };
 
   const styles = useMemo(
     () =>
@@ -196,8 +231,44 @@ export function RoomPanel({
           backgroundColor: theme.accentSoft,
         },
         voteCount: { color: theme.accentText, fontFamily: FONT.semi, fontSize: 11 },
+        voteBtnOn: { backgroundColor: theme.accent, borderWidth: 1, borderColor: theme.accent },
+        voteCountOn: { color: theme.onAccent },
+        liveReactionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 },
+        liveReactionPill: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 9,
+          paddingVertical: 4,
+          borderRadius: 999,
+          backgroundColor: theme.accentSoft,
+          borderWidth: 1,
+          borderColor: theme.accent,
+        },
+        liveReactionText: { color: theme.accentText, fontFamily: FONT.bold, fontSize: 11 },
+        chatWrap: { gap: 8, paddingVertical: 10, paddingHorizontal: 12 },
+        chatHeadingRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+        chatHeading: { color: theme.fg, fontFamily: FONT.bold, fontSize: 12.5, textAlign: alignStart },
+        chatList: { gap: 6 },
+        chatRow: { alignItems: 'flex-start', gap: 2 },
+        chatRowMine: { alignItems: 'flex-end' },
+        chatAuthor: { color: theme.muted, fontFamily: FONT.semi, fontSize: 10, textAlign: alignStart },
+        chatBubble: {
+          maxWidth: '88%',
+          paddingHorizontal: 10,
+          paddingVertical: 6,
+          borderRadius: 12,
+          backgroundColor: theme.bg,
+          borderWidth: 1,
+          borderColor: theme.border,
+        },
+        chatBubbleMine: { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+        chatBody: { color: theme.fg, fontFamily: FONT.regular, fontSize: 12, lineHeight: 18, textAlign: alignStart },
+        chatEmpty: { color: theme.muted, fontFamily: FONT.regular, fontSize: 11, textAlign: alignStart },
+        chatComposer: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+        chatInput: { ...inputTextStyle(fa), maxHeight: 110 },
+        queueHint: { color: theme.muted, fontFamily: FONT.regular, fontSize: 11, lineHeight: 18, textAlign: alignStart },
       }),
-    [theme, alignStart],
+    [theme, alignStart, fa],
   );
 
   const activeRoom = activeRoomId ? rooms.find((r) => r.id === activeRoomId) : undefined;
@@ -253,6 +324,9 @@ export function RoomPanel({
                 </View>
               </View>
               <View style={styles.heroActions}>
+                {canAdvance && onAdvance ? (
+                  <ActionBtn variant="accent" small icon="play-skip-forward-outline" label={m.roomNext} onPress={onAdvance} />
+                ) : null}
                 {activeRoomCode ? (
                   <ActionBtn variant="accent" small icon="share-outline" label={fa ? 'دعوت دوستان' : 'Invite friends'} onPress={() => { void shareInvite(); }} />
                 ) : null}
@@ -329,7 +403,24 @@ export function RoomPanel({
                 </View>
               ) : null}
             </View>
+            {liveReactions && liveReactions.length > 0 ? (
+              <View style={styles.liveReactionRow} accessibilityLiveRegion="polite" accessibilityLabel={m.roomLiveReactions}>
+                {liveReactions.map((reaction) => (
+                  <View key={reaction.id} style={styles.liveReactionPill}>
+                    <Text style={styles.liveReactionText}>
+                      {reaction.userName ? reaction.userName + ' · ' : ''}{reaction.emoji}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
           </CardBox>
+
+          {activeRoom && (!partyQueue || partyQueue.length === 0) ? (
+            <CardBox style={{ paddingVertical: 10, paddingHorizontal: 12 }}>
+              <Text style={styles.queueHint}>{m.roomQueueHint}</Text>
+            </CardBox>
+          ) : null}
 
           {partyQueue && partyQueue.length > 0 ? (
             <CardBox style={{ gap: 0, paddingVertical: 8, paddingHorizontal: 12 }}>
@@ -347,15 +438,67 @@ export function RoomPanel({
                   </View>
                   <Pressable
                     onPress={() => onVote?.(item.id)}
-                    style={styles.voteBtn}
+                    style={[styles.voteBtn, item.voted && styles.voteBtnOn]}
                     accessibilityRole="button"
-                    accessibilityLabel={formatAppString(m.voteFor, { title: item.trackTitle })}
+                    accessibilityState={{ selected: item.voted === true }}
+                    accessibilityLabel={formatAppString(item.voted ? m.voteForDone : m.voteFor, { title: item.trackTitle })}
                   >
-                    <Ionicons name="thumbs-up-outline" size={15} color={theme.accentText} />
-                    <Text style={styles.voteCount}>{num(item.votes)}</Text>
+                    <Ionicons name={item.voted ? 'thumbs-up' : 'thumbs-up-outline'} size={15} color={item.voted ? theme.onAccent : theme.accentText} />
+                    <Text style={[styles.voteCount, item.voted && styles.voteCountOn]}>{num(item.votes)}</Text>
                   </Pressable>
                 </View>
               ))}
+            </CardBox>
+          ) : null}
+
+          {activeRoom ? (
+            <CardBox style={styles.chatWrap}>
+              <View style={styles.chatHeadingRow}>
+                <Ionicons name="chatbubbles-outline" size={15} color={theme.accentText} />
+                <Text style={styles.chatHeading}>{m.roomChatHeading}</Text>
+              </View>
+              {messages && messages.length > 0 ? (
+                <View style={styles.chatList}>
+                  {messages.slice(-30).map((msg) => {
+                    const mine = Boolean(userId && msg.userId === userId);
+                    return (
+                      <View key={msg.id} style={[styles.chatRow, mine && styles.chatRowMine]}>
+                        {!mine && msg.displayName ? (
+                          <Text style={styles.chatAuthor} numberOfLines={1}>{text(msg.displayName)}</Text>
+                        ) : null}
+                        <View style={[styles.chatBubble, mine && styles.chatBubbleMine]}>
+                          <Text style={styles.chatBody}>{text(msg.body)}</Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : (
+                <Text style={styles.chatEmpty}>{m.roomChatEmpty}</Text>
+              )}
+              {onSendChat ? (
+                <View style={styles.chatComposer}>
+                  <TextInput
+                    accessibilityLabel={m.roomChatPlaceholder}
+                    style={[styles.input, styles.chatInput]}
+                    placeholder={m.roomChatPlaceholder}
+                    placeholderTextColor={theme.placeholder}
+                    value={chatDraft}
+                    onChangeText={setChatDraft}
+                    maxLength={500}
+                    multiline
+                    returnKeyType="send"
+                    onSubmitEditing={() => { void submitChat(); }}
+                  />
+                  <ActionBtn
+                    variant="accent"
+                    icon="send-outline"
+                    label={m.roomChatSend}
+                    onPress={() => { void submitChat(); }}
+                    disabled={!chatDraft.trim() || sendingChat}
+                  />
+                </View>
+              ) : null}
             </CardBox>
           ) : null}
         </View>

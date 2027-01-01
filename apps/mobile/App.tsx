@@ -263,8 +263,10 @@ export default function App() {
   const {
     rooms, setRooms, showRooms, roomCode, setRoomCode,
     activeRoomId, activeRoomCode, partyQueue, liveMembers,
+    messages: roomMessages, liveReactions, canAdvance: canAdvanceQueue,
+    sendChat, advanceQueue, addTrackToRoom,
     votePartyItem, joinRoom, createRoom, leaveRoom, reactRoom, toggleRooms,
-  } = useRooms({ token, displayName: me?.displayName ?? null, authHeaders, announce: setMsg });
+  } = useRooms({ token, userId: me?.id ?? null, displayName: me?.displayName ?? null, authHeaders, announce: setMsg });
 
   const playlistActionDeps = {
     authHeaders, setPlaylists, announce: setMsg, reloadTracks,
@@ -625,6 +627,7 @@ export default function App() {
     [],
   );
   const handleToggleStopAfterTrack = useCallback(() => setStopAfterTrack((v) => !v), []);
+  const handleAddToRoom = useCallback((trackId: string) => { void addTrackToRoom(trackId); }, [addTrackToRoom]);
 
   useDeepLinks({
     engine,
@@ -842,6 +845,9 @@ export default function App() {
                 roomCode={roomCode}
                 partyQueue={partyQueue}
                 liveMembers={liveMembers}
+                roomMessages={roomMessages}
+                liveReactions={liveReactions}
+                canAdvanceQueue={canAdvanceQueue}
                 authBusy={busy}
                 authMsg={msg}
                 needsTotp={totpPending !== null}
@@ -856,6 +862,8 @@ export default function App() {
                 onCreateRoom={() => { void createRoom(); }}
                 onLeaveRoom={() => { void leaveRoom(); }}
                 onReactRoom={(emoji) => { void reactRoom(emoji); }}
+                onSendChat={sendChat}
+                onAdvanceQueue={() => { void advanceQueue(); }}
                 activeRoomId={activeRoomId}
                 activeRoomCode={activeRoomCode}
                 onVoteParty={(itemId) => { void votePartyItem(itemId); }}
@@ -955,6 +963,8 @@ export default function App() {
                 authHeaders={authHeaders}
                 stopAfterTrack={stopAfterTrack}
                 onToggleStopAfterTrack={handleToggleStopAfterTrack}
+                inRoom={Boolean(activeRoomId)}
+                onAddToRoom={handleAddToRoom}
                 onAnnounce={setMsg}
               />
             </>

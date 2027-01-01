@@ -125,6 +125,9 @@ export interface NowPlayingModalProps {
   authHeaders: () => Record<string, string>;
   stopAfterTrack?: boolean;
   onToggleStopAfterTrack?: () => void;
+  /** True while the listener is in a listening room; enables add-to-room-queue. */
+  inRoom?: boolean;
+  onAddToRoom?: (trackId: string) => void;
   onAnnounce?: (msg: string) => void;
 }
 
@@ -181,6 +184,8 @@ function NowPlayingModalComponent({
   authHeaders,
   stopAfterTrack = false,
   onToggleStopAfterTrack,
+  inRoom = false,
+  onAddToRoom,
   onAnnounce,
 }: NowPlayingModalProps) {
   const { lang, isRTL, rowDir, alignStart: dynAlign, m, num } = useAppLang();
@@ -1263,6 +1268,12 @@ function NowPlayingModalComponent({
                     <Pressable onPress={() => { setShowToolsSheet(false); setShowPlaylistPicker(true); }} style={styles.toolTile}>
                       <Ionicons name="add-circle-outline" size={20} color={theme.accentText} />
                       <Text style={styles.toolText}>{m.addToPlaylist}</Text>
+                    </Pressable>
+                  )}
+                  {inRoom && isCatalogTrack && onAddToRoom && (
+                    <Pressable onPress={() => { setShowToolsSheet(false); onAddToRoom(track.id); }} style={styles.toolTile}>
+                      <Ionicons name="people-outline" size={20} color={theme.accentText} />
+                      <Text style={styles.toolText}>{m.addToRoomQueue}</Text>
                     </Pressable>
                   )}
                   {track.albumTitle && (

@@ -15,6 +15,7 @@ import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
 import { RecapModal } from '../RecapModal';
 import { ListeningStatsModal } from './ListeningStatsModal';
 import { RoomPanel, type PartyQueueEntry } from '../RoomPanel';
+import type { RoomChatMessage, RoomLiveReaction } from '../features/social/rooms-ws';
 import { SettingsModal } from './SettingsModal';
 import { ShareCardModal } from '../ShareCardModal';
 import { useAppTheme, type Theme } from '../theme';
@@ -99,6 +100,11 @@ export interface SocialProfileScreenProps {
   roomCode: string;
   partyQueue: PartyQueueEntry[];
   liveMembers?: number | null;
+  roomMessages?: RoomChatMessage[];
+  liveReactions?: RoomLiveReaction[];
+  canAdvanceQueue?: boolean;
+  onSendChat?: (body: string) => void | Promise<boolean>;
+  onAdvanceQueue?: () => void;
   authBusy: boolean;
   authMsg: string;
   /** Password verified, 2FA code outstanding. */
@@ -156,6 +162,11 @@ export function SocialProfileScreen({
   roomCode,
   partyQueue,
   liveMembers,
+  roomMessages,
+  liveReactions,
+  canAdvanceQueue,
+  onSendChat,
+  onAdvanceQueue,
   authBusy,
   authMsg,
   needsTotp,
@@ -528,6 +539,10 @@ export function SocialProfileScreen({
                   activeRoomCode={activeRoomCode}
                   partyQueue={partyQueue}
                   liveMembers={liveMembers}
+                  messages={roomMessages}
+                  liveReactions={liveReactions}
+                  userId={me?.id ?? null}
+                  canAdvance={canAdvanceQueue}
                   onToggle={onToggleRooms}
                   onChangeCode={onChangeRoomCode}
                   onJoin={onJoinRoom}
@@ -535,6 +550,8 @@ export function SocialProfileScreen({
                   onLeave={onLeaveRoom}
                   onReact={onReactRoom}
                   onVote={onVoteParty}
+                  onSendChat={onSendChat}
+                  onAdvance={onAdvanceQueue}
                 />
               </CardBox>
             ) : null}
