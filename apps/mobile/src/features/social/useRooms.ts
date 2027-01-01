@@ -3,10 +3,11 @@
  * vote-ordered party queue.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiUrl } from '../../config';
+import { apiUrl, getApiBase } from '../../config';
 import { MOBILE_STRINGS } from '../../strings';
 import type { RoomSummary } from '../../types';
 import type { PartyQueueEntry } from '../../RoomPanel';
+import { authFrame, parseRoomFrame, planReconnect, roomsWsUrl } from './rooms-ws';
 
 export interface RoomsOptions {
   token: string | null;
@@ -188,9 +189,68 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
     if (next) void loadRooms();
   }, [loadRooms]);
 
+  // Live room updates over the API's WebSocket hub. The 10s REST poll stays as
+  // a fallback for networks that block upgrades; while the socket is open the
+  // snapshot pushes already cover changes, so the poll is skipped.
+  const wsOpenRef = useRef(false);
+  useEffect(() => {
+    if (!activeRoomId || !token) { wsOpenRef.current = false; return; }
+    const wsUrl = roomsWsUrl(getApiBase());
+    if (!wsUrl) return;
+    let closed = false;
+    let socket: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let backoff = 1000;
+    const connect = () => {
+      if (closed) return;
+      let next: WebSocket;
+      try {
+        next = new WebSocket(wsUrl);
+      } catch {
+        return; // malformed URL; REST polling remains
+      }
+      socket = next;
+      next.onopen = () => {
+        backoff = 1000;
+        wsOpenRef.current = true;
+        try { next.send(authFrame(token)); } catch { /* closes below */ }
+      };
+      next.onmessage = (event) => {
+        const frame = parseRoomFrame((event as { data?: unknown }).data);
+        if (frame.kind !== 'snapshot') return;
+        wsOpenRef.current = true;
+        setActiveRoomCode(frame.room.code ?? null);
+        setPartyQueue(frame.queue);
+      };
+      next.onerror = () => { try { next.close(); } catch { /* already closed */ } };
+      next.onclose = (event) => {
+        if (socket === next) { socket = null; wsOpenRef.current = false; }
+        if (closed) return;
+        const code = (event as { code?: number }).code ?? 1006;
+        const plan = planReconnect(code, backoff);
+        if (plan.delay == null) return; // 4401: session rejected; stop trying
+        backoff = plan.backoff;
+        retry = setTimeout(() => {
+          if (code === 4404) void loadPartyQueue(activeRoomId);
+          connect();
+        }, plan.delay);
+      };
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (retry) clearTimeout(retry);
+      wsOpenRef.current = false;
+      try { socket?.close(); } catch { /* already closed */ }
+    };
+  }, [activeRoomId, loadPartyQueue, token]);
+
   useEffect(() => {
     if (!activeRoomId || !token) return;
-    const timer = setInterval(() => { void loadPartyQueue(activeRoomId); }, 10_000);
+    const timer = setInterval(() => {
+      if (wsOpenRef.current) return;
+      void loadPartyQueue(activeRoomId);
+    }, 10_000);
     return () => clearInterval(timer);
   }, [activeRoomId, loadPartyQueue, token]);
 
