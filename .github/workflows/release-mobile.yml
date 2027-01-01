@@ -31,7 +31,7 @@ jobs:
   # When the local signer already published the APKs, mirror those exact bytes.
   # Never rebuild or replace the signed release for a mirror-only tag.
   mirror:
-    if: github.event_name == 'push' && github.ref_name == 'mobile-v0.9.47'
+    if: github.event_name == 'push' && github.ref_name == 'mobile-v0.9.48'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,9 +42,9 @@ jobs:
           set -euo pipefail
           mkdir verified
           cd verified
-          cp ../releases/android/0.9.47.sha256 SHA256SUMS
+          cp ../releases/android/0.9.48.sha256 SHA256SUMS
           for abi in arm64 v7a universal; do
-            file="kanzhe-mobile-120-0.9.47-$abi.apk"
+            file="kanzhe-mobile-121-0.9.48-$abi.apk"
             curl --retry 3 --max-time 240 -fsS "https://kanzhe.ir/downloads/$file" -o "$file"
           done
           sha256sum -c SHA256SUMS
@@ -53,11 +53,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
-            --title 'Kanzhe Android 0.9.47' --notes 'اصلاح صف پادکست و پخش قسمت‌های تأییدشده. برای بیشتر گوشی‌ها نسخهٔ arm64 را انتخاب کنید.' \
+            --title 'Kanzhe Android 0.9.48' --notes 'بازطراحی خانه و کتابخانه، تنظیم خانهٔ موبایل و میان‌برهای دلخواه. برای بیشتر گوشی‌ها نسخهٔ arm64 را انتخاب کنید.' \
             verified/*.apk verified/SHA256SUMS
 
   release:
-    if: github.event_name != 'push' || github.ref_name != 'mobile-v0.9.47'
+    if: github.event_name != 'push' || github.ref_name != 'mobile-v0.9.48'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

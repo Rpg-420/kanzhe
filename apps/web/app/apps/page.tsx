@@ -14,9 +14,9 @@ const desktop = [
   ['macOS', 'DMG · Intel + Apple Silicon', 'universal.dmg', 6665046],
   ['Linux', 'AppImage · x64', 'amd64.AppImage', 82999800],
 ] as const;
-const current = { versionName: '0.9.47', versionCode: 120, sizeBytes: 22918017,
-  apkUrl: origin + 'kanzhe-mobile-120-0.9.47-arm64.apk', apkUrl32: origin + 'kanzhe-mobile-120-0.9.47-v7a.apk',
-  apkUrlUniversal: origin + 'kanzhe-mobile-120-0.9.47-universal.apk' };
+const current = { versionName: '0.9.48', versionCode: 121, sizeBytes: 22926722,
+  apkUrl: origin + 'kanzhe-mobile-121-0.9.48-arm64.apk', apkUrl32: origin + 'kanzhe-mobile-121-0.9.48-v7a.apk',
+  apkUrlUniversal: origin + 'kanzhe-mobile-121-0.9.48-universal.apk' };
 type Release = typeof current & { notes?: string };
 const mb = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
 const installer = (file: string) => `${origin}Radio.Kanzhe_0.1.1_${file}`;
@@ -65,8 +65,8 @@ export default function AppsPage() {
           <h2><IconDownload size={21} />{fa ? 'اندروید' : 'Android'} <small dir="ltr">v{release.versionName}</small></h2>
           {([
             ['ARM64', fa ? 'پیشنهادی برای بیشتر گوشی‌ها' : 'Most modern phones', release.apkUrl, release.sizeBytes],
-            ['Universal', fa ? 'اگر معماری گوشی را نمی‌دانی' : 'If unsure which to choose', release.apkUrlUniversal, 60817369],
-            ['ARMv7', fa ? 'برای گوشی‌های ۳۲ بیتی' : 'Older 32-bit phones', release.apkUrl32, 19018653],
+            ['Universal', fa ? 'اگر معماری گوشی را نمی‌دانی' : 'If unsure which to choose', release.apkUrlUniversal, 57204820],
+            ['ARMv7', fa ? 'برای گوشی‌های ۳۲ بیتی' : 'Older 32-bit phones', release.apkUrl32, 18041673],
           ] as const).map(([title, hint, url, bytes]) => <a key={title} className={styles.row} href={url} download>
             <span><b dir="ltr">{title}</b><small>{hint}</small></span>
             <small dir="ltr">{title === 'ARM64' || release.versionCode === current.versionCode ? mb(bytes) : 'APK'}</small><IconDownload size={18} />

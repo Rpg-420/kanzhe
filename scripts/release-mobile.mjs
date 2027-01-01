@@ -180,7 +180,10 @@ for (const a of artifacts) {
   let ok = false;
   for (let attempt = 1; attempt <= 4 && !ok; attempt += 1) {
     try {
-      sh(`scp -o ConnectTimeout=40 -o BatchMode=yes -o ServerAliveInterval=15 "${a.file}" ${DEPLOY_HOST}:${remoteTmp}`);
+      // Windows paths arrive with backslashes from execFileSync; the remote
+      // copy command runs through bash, where they would be treated as escapes.
+      const localFile = a.file.replace(/\\/g, '/');
+      sh(`scp -o ConnectTimeout=40 -o BatchMode=yes -o ServerAliveInterval=15 "${localFile}" ${DEPLOY_HOST}:${remoteTmp}`);
       const remoteHash = sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "sha256sum ${remoteTmp}"`).trim().split(/\s+/)[0];
       if (remoteHash === a.sha256) {
         sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "mv ${remoteTmp} ${DEPLOY_DIR}/${a.remote}"`);
@@ -208,7 +211,7 @@ console.log('• aliasهای ثابت به‌روز شدند');
 writeFileSync(join(ROOT, 'release.json'), JSON.stringify(release, null, 2));
 // Publish metadata atomically: readers must see either the previous complete
 // JSON or this complete JSON, never a half-written file.
-sh(`scp -o BatchMode=yes "${join(ROOT, 'release.json')}" ${DEPLOY_HOST}:${DEPLOY_DIR}/release.json.tmp`);
+sh(`scp -o BatchMode=yes "${join(ROOT, 'release.json').replace(/\\/g, '/')}" ${DEPLOY_HOST}:${DEPLOY_DIR}/release.json.tmp`);
 sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "mv ${DEPLOY_DIR}/release.json.tmp ${DEPLOY_DIR}/release.json && mkdir -p ${RELEASE_META_DIR} && cp ${DEPLOY_DIR}/release.json ${RELEASE_META_DIR}/release.json.tmp && mv ${RELEASE_META_DIR}/release.json.tmp ${RELEASE_META_DIR}/release.json"`);
 
 // Optional Play-ready bundle (AAB) — not required for sideloading, but the same
@@ -216,7 +219,7 @@ sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "mv ${DEPLOY_DIR}/release.json.tmp ${DEP
 if (existsSync(AAB_DIR)) {
   const aab = join(AAB_DIR, 'app-release.aab');
   if (existsSync(aab)) {
-    sh(`scp -o BatchMode=yes "${aab}" ${DEPLOY_HOST}:${DEPLOY_DIR}/kanzhe-mobile.aab`).toString();
+    sh(`scp -o BatchMode=yes "${aab.replace(/\\/g, '/')}" ${DEPLOY_HOST}:${DEPLOY_DIR}/kanzhe-mobile.aab`).toString();
     console.log(`• AAB آپلود شد (${(statSync(aab).size / 1024 / 1024).toFixed(1)}MB)`);
   }
 }
