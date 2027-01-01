@@ -61,7 +61,7 @@ export function MaintenanceCacheSections() {
   const dirtyRef = useRef(false);
 
   useEffect(() => {
-    if (!res.data || dirtyRef.current) return;
+    if (!res.data?.config || dirtyRef.current) return;
     const c = res.data.config;
     setMode(c.mode);
     setFrom(toLocalInput(c.from));
@@ -72,7 +72,7 @@ export function MaintenanceCacheSections() {
   async function save(e: React.FormEvent) {
     e.preventDefault();
     // Never post defaults over a window that has not loaded yet.
-    if (!writable || busy || !res.data) return;
+    if (!writable || busy || !res.data?.config) return;
     if (mode !== 'off' && !until) {
       setMsg(tr('adminMaintenanceUntilRequired'), 'error');
       return;
@@ -160,7 +160,7 @@ export function MaintenanceCacheSections() {
           </div>
           {writable && (
             <div>
-              <button type="submit" style={btn} disabled={busy === 'maintenance' || !res.data}>
+              <button type="submit" style={btn} disabled={busy === 'maintenance' || !res.data?.config}>
                 {tr('adminMaintenanceSave')}
               </button>
             </div>

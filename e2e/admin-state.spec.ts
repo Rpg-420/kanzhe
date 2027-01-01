@@ -25,7 +25,9 @@ test('settings cannot mutate configuration whose hydration failed', async ({ pag
   const text = page.getByRole('textbox', { name: 'متن', exact: true });
   await expect(text).toBeVisible();
   await expect(text).toBeDisabled();
-  await expect(page.getByRole('textbox', { name: /میزبان/ })).toBeDisabled();
+  const hosts = page.locator('textarea[name="mediaHosts"]');
+  await expect(hosts).toBeVisible();
+  await expect(hosts).toBeDisabled();
   expect(writes).toEqual([]);
 });
 

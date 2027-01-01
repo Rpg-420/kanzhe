@@ -2,16 +2,16 @@
 .hub a {text-decoration:none;color:var(--accent-text)}
 .hub a:hover,.hub summary:hover {text-decoration:underline}
 .hub section,.columns {scroll-margin-top:96px;min-width:0}
-.lead {position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background:#19191d;color:white;padding:clamp(24px,4vw,56px);display:flex;align-items:center;min-height:274px}
+.lead {position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background:var(--vinyl-a);color:var(--on-art);padding:clamp(24px,4vw,56px);display:flex;align-items:center;min-height:274px}
 .copy {position:relative;z-index:1}
-.label {font-size:14px;color:#ffd6d8;font-weight:700}
+.label {font-size:14px;color:var(--art-fg-soft);font-weight:700}
 .lead h1 {font-size:clamp(26px,3.5vw,48px);line-height:1.5;margin:6px 0;color:inherit;text-wrap:balance}
-.lead p {margin:0 0 22px;color:#e2e2e6;font-size:14px;text-align:inherit;width:fit-content;max-width:40ch}
+.lead p {margin:0 0 22px;color:var(--art-fg);font-size:14px;text-align:inherit;width:fit-content;max-width:40ch}
 .lead .primary,.lead .other {display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;min-height:48px;gap:9px;font-size:14px;font-weight:700}
-.lead .primary {background:white;color:#19191d;border-radius:14px;padding:0 22px}
-.lead .other {color:white;margin-inline-start:22px}
-.record {position:absolute;inset-inline-end:-4%;width:47%;aspect-ratio:1;border-radius:50%;display:grid;place-items:center;background:repeating-radial-gradient(circle,transparent 0 3px,#ffffff18 3px 4px),conic-gradient(from 32deg,#0c0b0c,#625359,#0c0b0c 24%,#201d21,#101012 46%,#595159,#08080a 72%,#211e22,#0c0b0c);box-shadow:0 0 0 1px #ffffff30,0 0 0 22px #c83946,0 0 0 45px #8a2634,0 0 0 68px #521f2b}
-.record img {width:36%;height:auto;border-radius:50%;box-shadow:0 0 0 5px #151515}
+.lead .primary {background:var(--on-art);color:var(--vinyl-a);border-radius:14px;padding:0 22px}
+.lead .other {color:var(--on-art);margin-inline-start:22px}
+.record {--record-shine:color-mix(in srgb,var(--vinyl-b),var(--art-fg) 26%);--record-shadow:color-mix(in srgb,var(--ambient-2),var(--art-border) 40%);position:absolute;inset-inline-end:-4%;width:47%;aspect-ratio:1;border-radius:50%;display:grid;place-items:center;background:repeating-radial-gradient(circle,transparent 0 3px,var(--border) 3px 4px),conic-gradient(from 32deg,var(--art-border),var(--record-shine),var(--art-border) 24%,var(--vinyl-b),var(--art-border) 46%,var(--record-shine),var(--mask-ink) 72%,var(--vinyl-b),var(--art-border));box-shadow:0 0 0 1px var(--border-strong),0 0 0 22px var(--ambient),0 0 0 45px var(--ambient-2),0 0 0 68px var(--record-shadow)}
+.record img {width:36%;height:auto;border-radius:50%;box-shadow:0 0 0 5px var(--vinyl-a)}
 .columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,4vw,60px);margin:30px 0}
 .hub h2 {display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:19px}
 .hub h2 small {margin-inline-start:auto}
@@ -30,4 +30,4 @@
 .web p,.hub details p {margin:4px 0;font-size:14px;line-height:2;color:var(--muted)}
 .social {padding-top:18px}
 @media(max-width:1050px){.columns{grid-template-columns:1fr}.record{inset-inline-end:-18%}}
-@media(max-width:650px){.hub{padding-top:4px}.lead{min-height:0;padding:22px 18px 14px;border-radius:18px}.record{width:165px;inset-inline-end:-83px;top:-76px;box-shadow:0 0 0 10px #c83946,0 0 0 20px #8a2634,0 0 0 30px #521f2b}.lead h1{font-size:24px;margin-top:19px}.lead p{margin-bottom:16px;font-size:13px}.lead .primary{width:100%}.copy{width:100%}.lead .other{margin:0;width:100%;min-height:44px}.columns{margin:22px 0;gap:16px}.hub .row{min-height:70px;gap:9px}.web{padding:16px}.social{gap:0 15px}}
+@media(max-width:650px){.hub{padding-top:4px}.lead{min-height:0;padding:22px 18px 14px;border-radius:18px}.record{width:165px;inset-inline-end:-83px;top:-76px;box-shadow:0 0 0 10px var(--ambient),0 0 0 20px var(--ambient-2),0 0 0 30px var(--record-shadow)}.lead h1{font-size:24px;margin-top:19px}.lead p{margin-bottom:16px;font-size:13px}.lead .primary{width:100%}.copy{width:100%}.lead .other{margin:0;width:100%;min-height:44px}.columns{margin:22px 0;gap:16px}.hub .row{min-height:70px;gap:9px}.web{padding:16px}.social{gap:0 15px}}
