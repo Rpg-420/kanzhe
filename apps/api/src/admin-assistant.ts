@@ -26,6 +26,10 @@ export interface AssistantSnapshot {
   pendingApprovals?: number;
   backupCount?: number;
   latestBackupAt?: string | null;
+  /** Public tracks whose stream was never verified playable. */
+  unverifiedStream?: number;
+  /** Public tracks with a missing or placeholder cover. */
+  noCover?: number;
 }
 
 export interface AssistantResult {
@@ -60,6 +64,12 @@ export function buildAssistant(snapshot: AssistantSnapshot, now: number = Date.n
   }
   if (typeof snapshot.pendingApprovals === 'number' && snapshot.pendingApprovals > 0) {
     push('approvals', 'warn', '/admin/approvals', snapshot.pendingApprovals);
+  }
+  if (typeof snapshot.unverifiedStream === 'number' && snapshot.unverifiedStream > 0) {
+    push('catalogue-unverified', 'warn', '/admin/health', snapshot.unverifiedStream);
+  }
+  if (typeof snapshot.noCover === 'number' && snapshot.noCover > 0) {
+    push('catalogue-covers', 'info', '/admin/health', snapshot.noCover);
   }
   if (typeof snapshot.pendingIngest === 'number' && snapshot.pendingIngest > 0) {
     push('ingest', 'info', '/admin/downloads', snapshot.pendingIngest);

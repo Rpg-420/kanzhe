@@ -53,3 +53,15 @@ test('backups: none and stale warn, fresh is quiet', () => {
     [],
   );
 });
+
+
+test('catalogue gaps become actionable assistant items', () => {
+  const out = buildAssistant({ unverifiedStream: 12, noCover: 4 }, NOW);
+  assert.deepEqual(out.items.map((i) => i.id), ['catalogue-unverified', 'catalogue-covers']);
+  assert.equal(out.items[0].severity, 'warn');
+  assert.equal(out.items[0].href, '/admin/health');
+  assert.equal(out.items[0].count, 12);
+  assert.equal(out.items[1].severity, 'info');
+  assert.equal(out.items[1].count, 4);
+  assert.deepEqual(buildAssistant({ unverifiedStream: 0, noCover: 0 }, NOW).items, []);
+});

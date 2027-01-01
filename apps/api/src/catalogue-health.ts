@@ -29,6 +29,14 @@ export interface CatalogueHealth {
 
 const RESOLVER_PREFIX = '/api/v1/discover/';
 
+export async function catalogueAssistantGaps(): Promise<{ noCover: number; unverifiedStream: number }> {
+  const [noCover, unverifiedStream] = await Promise.all([
+    prisma.track.count({ where: { hiddenFromPublic: false, OR: [{ coverUrl: null }, { coverUrl: '/icon.svg' }] } }),
+    prisma.track.count({ where: { hiddenFromPublic: false, hasMeasuredStream: false } }),
+  ]);
+  return { noCover, unverifiedStream };
+}
+
 export async function catalogueHealth(): Promise<CatalogueHealth> {
   const [
     total,

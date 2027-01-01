@@ -69,6 +69,8 @@ const ITEM_TITLE: Record<string, MessageKey> = {
   ingest: 'adminAssistantItemIngest',
   'backup-none': 'adminAssistantItemBackupNone',
   'backup-stale': 'adminAssistantItemBackupStale',
+  'catalogue-unverified': 'adminAssistantItemCatalogueUnverified',
+  'catalogue-covers': 'adminAssistantItemCatalogueCovers',
 };
 const ITEM_HINT: Record<string, MessageKey> = {
   maintenance: 'adminAssistantHintMaintenance',
@@ -79,6 +81,8 @@ const ITEM_HINT: Record<string, MessageKey> = {
   ingest: 'adminAssistantHintIngest',
   'backup-none': 'adminAssistantHintBackupNone',
   'backup-stale': 'adminAssistantHintBackupStale',
+  'catalogue-unverified': 'adminAssistantHintCatalogueUnverified',
+  'catalogue-covers': 'adminAssistantHintCatalogueCovers',
 };
 const PRIORITY_KEYS: Record<Priority, MessageKey> = {
   low: 'adminTasksPriorityLow',

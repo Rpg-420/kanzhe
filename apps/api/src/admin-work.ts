@@ -20,6 +20,7 @@ import { auditFromReq } from './audit';
 import { currentMaintenanceState } from './maintenance-mode';
 import { listBackups } from './backup';
 import { buildAssistant, type AssistantSnapshot, type AssistantItem } from './admin-assistant';
+import { catalogueAssistantGaps } from './catalogue-health';
 
 type Req = { headers: Record<string, string | string[] | undefined> };
 type TaskPriority = 'low' | 'normal' | 'high';
@@ -130,6 +131,14 @@ async function collectSnapshot(caller: Awaited<ReturnType<typeof userFromRequest
       .then((n) => { snapshot.failedDownloads = n; }).catch(() => undefined));
     checks.push(prisma.ingestJob.count({ where: { status: 'PENDING' } })
       .then((n) => { snapshot.pendingIngest = n; }).catch(() => undefined));
+  }
+  if (can(caller.role, 'tracks', 'read', caller.scopes)) {
+    checks.push(catalogueAssistantGaps()
+      .then((gaps) => {
+        snapshot.unverifiedStream = gaps.unverifiedStream;
+        snapshot.noCover = gaps.noCover;
+      })
+      .catch(() => undefined));
   }
   if (can(caller.role, 'moderation', 'read', caller.scopes)) {
     checks.push(prisma.contentReport.count({ where: { status: 'OPEN' } })

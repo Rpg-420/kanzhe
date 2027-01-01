@@ -5,6 +5,7 @@ import { can, hasAnyAdmin } from './acl';
 import { currentMaintenanceState } from './maintenance-mode';
 import { listBackups } from './backup';
 import { buildAssistant, type AssistantSnapshot } from './admin-assistant';
+import { catalogueAssistantGaps } from './catalogue-health';
 
 /**
  * GET /api/v1/admin/assistant — every admin may ask; the snapshot only counts
@@ -26,6 +27,14 @@ export async function registerAdminAssistantRoutes(app: FastifyInstance) {
         .then((n) => { snapshot.failedDownloads = n; }).catch(() => undefined));
       checks.push(prisma.ingestJob.count({ where: { status: 'PENDING' } })
         .then((n) => { snapshot.pendingIngest = n; }).catch(() => undefined));
+    }
+    if (can(user.role, 'tracks', 'read', user.scopes)) {
+      checks.push(catalogueAssistantGaps()
+        .then((gaps) => {
+          snapshot.unverifiedStream = gaps.unverifiedStream;
+          snapshot.noCover = gaps.noCover;
+        })
+        .catch(() => undefined));
     }
     if (can(user.role, 'moderation', 'read', user.scopes)) {
       checks.push(prisma.contentReport.count({ where: { status: 'OPEN' } })
