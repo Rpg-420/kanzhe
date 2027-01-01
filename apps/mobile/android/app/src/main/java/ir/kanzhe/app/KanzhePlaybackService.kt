@@ -235,7 +235,7 @@ class KanzhePlaybackService : MediaLibraryService() {
         // When the device drops offline, ExoPlayer reports a source error and
         // never retries on its own after the network returns. Keep the intended
         // play state and retry the same row once connectivity is back.
-        if (!hasInternet() || error.causeChain().any { it is java.io.IOException }) {
+        if (!hasInternet() || error.isNetworkFailure()) {
           Log.i(TAG, "player error (${error.errorCodeName}); arming network recovery")
           waitForNetworkThenRetry()
         }
@@ -632,7 +632,9 @@ class KanzhePlaybackService : MediaLibraryService() {
     /** The service's own equaliser (never a session-0 one), or null before playback. */
     fun playbackEqualizer(): Equalizer? = onMain { instance?.ensureEqualizer() }
     fun currentError(): String? = onMain {
-      instance?.player?.playerError?.let { err -> err.message ?: err.errorCodeName }
+      instance?.player?.playerError?.let { err ->
+        if (err.isNetworkFailure()) "NETWORK" else err.message ?: err.errorCodeName
+      }
     }
     /** The row the service holds right now; null when nothing was ever handed over. */
     @Volatile
@@ -653,7 +655,7 @@ class KanzhePlaybackService : MediaLibraryService() {
         .put("durationMs", p.duration.coerceAtLeast(0L)).put("playing", p.isPlaying)
         .put("playWhenReady", p.playWhenReady).put("buffering", p.playbackState == Player.STATE_BUFFERING)
         .put("ended", p.playbackState == Player.STATE_ENDED).put("stopAfterTriggered", service.stopAfterTriggered)
-        .put("error", p.playerError?.errorCodeName).toString()
+        .put("error", p.playerError?.let { err -> if (err.isNetworkFailure()) "NETWORK" else err.errorCodeName }).toString()
     }
     /** True while the service holds a track that is meant to be audible. */
     fun hasActivePlayback(): Boolean = onMain {
@@ -703,3 +705,9 @@ class KanzhePlaybackService : MediaLibraryService() {
 
 /** Walk the cause chain so socket/DNS failures wrapped in PlayerException count. */
 private fun PlaybackException.causeChain(): Sequence<Throwable> = generateSequence<Throwable>(this) { it.cause }
+
+private fun PlaybackException.isNetworkFailure(): Boolean =
+  errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+    errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+    errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+    causeChain().any { it is java.io.IOException }

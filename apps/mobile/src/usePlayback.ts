@@ -626,7 +626,15 @@ export function usePlayback({
           if (!st.isLoaded) {
             if ('error' in st && st.error) {
               emitBuffering(false);
-              console.info('[play] load error', track.id, String(st.error));
+              const errorText = String(st.error);
+              console.info('[play] load error', track.id, errorText);
+              // The native service holds this row and retries it as soon as a
+              // network comes back. Restarting the deck here calls audioStop(),
+              // which clears the service queue and destroys that recovery path.
+              if (nativeAudioAvailable && /^(NETWORK|ERROR_CODE_IO_NETWORK|ERROR_CODE_IO_UNSPECIFIED)/.test(errorText)) {
+                emitBuffering(true);
+                return;
+              }
               // Native deck: retry the same row once before skipping. The relay's
               // yt-stream slot limiter answers 429 under load and a cold resolve
               // can outlast one read timeout; skipping would silently drop the
