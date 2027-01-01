@@ -1,7 +1,11 @@
 package ir.kanzhe.app
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.media.audiofx.Equalizer
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +15,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
@@ -63,6 +68,8 @@ class KanzhePlaybackService : MediaLibraryService() {
   private var queueRaw = ""
   private var lastPersistAt = 0L
   private var stopAfterTriggered = false
+  private var networkRecovery: ConnectivityManager.NetworkCallback? = null
+  private var retryWhenOnline = false
 
   /** Persist the live queue/current row in app-private storage for process-death recovery. */
   private fun persistQueueState() {
@@ -131,6 +138,55 @@ class KanzhePlaybackService : MediaLibraryService() {
     }
   }
 
+  /** True when Android currently has a network with internet capability. */
+  private fun hasInternet(): Boolean {
+    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+  }
+
+  /** A source failed while offline: resume it as soon as a network comes back. */
+  private fun waitForNetworkThenRetry() {
+    val p = player ?: return
+    retryWhenOnline = retryWhenOnline || p.playWhenReady
+    if (networkRecovery != null) return
+    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+    val callback = object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) {
+        networkRecovery?.let { cb ->
+          networkRecovery = null
+          runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+        if (!retryWhenOnline) return
+        retryWhenOnline = false
+        sleepHandler.postDelayed({
+          val current = player ?: return@postDelayed
+          if (current.playerError != null) {
+            Log.i(TAG, "network restored; retrying failed source")
+            current.prepare()
+            current.play()
+          }
+        }, 500)
+      }
+    }
+    networkRecovery = callback
+    try {
+      cm.registerDefaultNetworkCallback(callback)
+    } catch (t: Throwable) {
+      networkRecovery = null
+      Log.w(TAG, "network recovery callback failed: ${t.message}")
+    }
+  }
+
+  private fun clearNetworkRecovery() {
+    val cb = networkRecovery ?: return
+    networkRecovery = null
+    retryWhenOnline = false
+    runCatching {
+      (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.unregisterNetworkCallback(cb)
+    }
+  }
+
   override fun onCreate() {
     super.onCreate()
     // A resolver row's first byte can take 7-15 s (yt-dlp over the EU hop) and a
@@ -172,6 +228,17 @@ class KanzhePlaybackService : MediaLibraryService() {
           exo.setPauseAtEndOfMediaItems(false)
         }
         persistQueueState()
+      }
+
+      override fun onPlayerError(error: PlaybackException) {
+        super.onPlayerError(error)
+        // When the device drops offline, ExoPlayer reports a source error and
+        // never retries on its own after the network returns. Keep the intended
+        // play state and retry the same row once connectivity is back.
+        if (!hasInternet() || error.causeChain().any { it is java.io.IOException }) {
+          Log.i(TAG, "player error (${error.errorCodeName}); arming network recovery")
+          waitForNetworkThenRetry()
+        }
       }
     })
     // The service must stay exported for the system's media controllers
@@ -467,6 +534,7 @@ class KanzhePlaybackService : MediaLibraryService() {
     sleepRunnable?.let { sleepHandler.removeCallbacks(it) }
     sleepRunnable = null
     if (instance === this) instance = null
+    clearNetworkRecovery()
     equalizer?.release()
     equalizer = null
     val s = session
@@ -631,3 +699,7 @@ class KanzhePlaybackService : MediaLibraryService() {
     } ?: false
   }
 }
+
+
+/** Walk the cause chain so socket/DNS failures wrapped in PlayerException count. */
+private fun PlaybackException.causeChain(): Sequence<Throwable> = generateSequence<Throwable>(this) { it.cause }
