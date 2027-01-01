@@ -27,6 +27,9 @@ export interface Rooms {
   activeRoomCode: string | null;
   setActiveRoomId: (id: string | null) => void;
   partyQueue: PartyQueueEntry[];
+  /** Live member count from the room WebSocket snapshot (null before the first push). */
+  liveMembers: number | null;
+  liveOnline: number | null;
   loadRooms: () => Promise<void>;
   loadPartyQueue: (roomId: string) => Promise<void>;
   votePartyItem: (itemId: string) => Promise<void>;
@@ -44,6 +47,8 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [partyQueue, setPartyQueue] = useState<PartyQueueEntry[]>([]);
+  const [liveMembers, setLiveMembers] = useState<number | null>(null);
+  const [liveOnline, setLiveOnline] = useState<number | null>(null);
   // Responses and timers from a previous login or server must not write into
   // the new session's rooms/queue or report the new account as logged out.
   const tokenRef = useRef(token);
@@ -169,6 +174,8 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
     setActiveRoomId(null);
     setActiveRoomCode(null);
     setPartyQueue([]);
+    setLiveMembers(null);
+    setLiveOnline(null);
     announce('از اتاق خارج شدی');
     void loadRooms();
   }, [authHeaders, loadRooms, token, announce]);
@@ -221,6 +228,8 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
         wsOpenRef.current = true;
         setActiveRoomCode(frame.room.code ?? null);
         setPartyQueue(frame.queue);
+        setLiveMembers(frame.memberCount);
+        setLiveOnline(frame.onlineCount);
       };
       next.onerror = () => { try { next.close(); } catch { /* already closed */ } };
       next.onclose = (event) => {
@@ -256,7 +265,7 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
 
   return {
     rooms, setRooms, showRooms, setShowRooms, roomCode, setRoomCode,
-    activeRoomId, activeRoomCode, setActiveRoomId, partyQueue,
+    activeRoomId, activeRoomCode, setActiveRoomId, partyQueue, liveMembers, liveOnline,
     loadRooms, loadPartyQueue, votePartyItem, joinRoom, createRoom,
     leaveRoom, reactRoom, toggleRooms,
   };

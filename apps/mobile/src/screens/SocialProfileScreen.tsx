@@ -98,6 +98,7 @@ export interface SocialProfileScreenProps {
   showRooms: boolean;
   roomCode: string;
   partyQueue: PartyQueueEntry[];
+  liveMembers?: number | null;
   authBusy: boolean;
   authMsg: string;
   /** Password verified, 2FA code outstanding. */
@@ -154,6 +155,7 @@ export function SocialProfileScreen({
   showRooms,
   roomCode,
   partyQueue,
+  liveMembers,
   authBusy,
   authMsg,
   needsTotp,
@@ -525,6 +527,7 @@ export function SocialProfileScreen({
                   activeRoomId={activeRoomId}
                   activeRoomCode={activeRoomCode}
                   partyQueue={partyQueue}
+                  liveMembers={liveMembers}
                   onToggle={onToggleRooms}
                   onChangeCode={onChangeRoomCode}
                   onJoin={onJoinRoom}

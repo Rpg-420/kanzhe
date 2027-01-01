@@ -17,6 +17,7 @@ export interface RoomSnapshotQueueItem {
 export interface RoomSnapshot {
   code?: string;
   hostId?: string;
+  members?: Array<{ online?: boolean }>;
   queue?: RoomSnapshotQueueItem[];
 }
 
@@ -28,7 +29,7 @@ export interface RoomQueueRow {
 }
 
 export type RoomFrame =
-  | { kind: 'snapshot'; room: RoomSnapshot; queue: RoomQueueRow[] }
+  | { kind: 'snapshot'; room: RoomSnapshot; queue: RoomQueueRow[]; memberCount: number; onlineCount: number }
   | { kind: 'message'; id: string; body: string; displayName: string }
   | { kind: 'reaction'; id: string; emoji: string; userName: string }
   | { kind: 'seek'; position: number }
@@ -68,7 +69,14 @@ export function parseRoomFrame(raw: unknown): RoomFrame {
   const type = typeof data.type === 'string' ? data.type : '';
   if (type === 'room' && data.room && typeof data.room === 'object') {
     const room = data.room as RoomSnapshot;
-    return { kind: 'snapshot', room, queue: queueRowsFromSnapshot(room) };
+    const members = Array.isArray(room.members) ? room.members : [];
+    return {
+      kind: 'snapshot',
+      room,
+      queue: queueRowsFromSnapshot(room),
+      memberCount: members.length,
+      onlineCount: members.filter((member) => member?.online === true).length,
+    };
   }
   if (type === 'message' && data.message && typeof data.message === 'object') {
     const m = data.message as { id?: unknown; body?: unknown; user?: { displayName?: unknown } };

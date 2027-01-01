@@ -262,7 +262,7 @@ export default function App() {
 
   const {
     rooms, setRooms, showRooms, roomCode, setRoomCode,
-    activeRoomId, activeRoomCode, partyQueue,
+    activeRoomId, activeRoomCode, partyQueue, liveMembers,
     votePartyItem, joinRoom, createRoom, leaveRoom, reactRoom, toggleRooms,
   } = useRooms({ token, displayName: me?.displayName ?? null, authHeaders, announce: setMsg });
 
@@ -841,6 +841,7 @@ export default function App() {
                 showRooms={showRooms}
                 roomCode={roomCode}
                 partyQueue={partyQueue}
+                liveMembers={liveMembers}
                 authBusy={busy}
                 authMsg={msg}
                 needsTotp={totpPending !== null}

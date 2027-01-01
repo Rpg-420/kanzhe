@@ -31,6 +31,30 @@ test('snapshot frames become vote-ordered queue rows and drop broken items', () 
   ]);
 });
 
+test('snapshot carries live member and online counts', () => {
+  const frame = parseRoomFrame(JSON.stringify({
+    type: 'room',
+    room: {
+      code: 'ABC123',
+      members: [
+        { id: 'u1', displayName: 'Admin', muted: false, online: true },
+        { id: 'u2', displayName: 'Abiu', muted: false, online: false },
+        { id: 'u3', displayName: 'Sara', muted: true, online: true },
+      ],
+      queue: [],
+    },
+  }));
+  assert.equal(frame.kind, 'snapshot');
+  if (frame.kind !== 'snapshot') return;
+  assert.equal(frame.memberCount, 3);
+  assert.equal(frame.onlineCount, 2);
+  const empty = parseRoomFrame(JSON.stringify({ type: 'room', room: { code: 'X' } }));
+  assert.equal(empty.kind, 'snapshot');
+  if (empty.kind !== 'snapshot') return;
+  assert.equal(empty.memberCount, 0);
+  assert.equal(empty.onlineCount, 0);
+});
+
 test('queueRowsFromSnapshot tolerates missing or invalid input', () => {
   assert.deepEqual(queueRowsFromSnapshot(null), []);
   assert.deepEqual(queueRowsFromSnapshot({ queue: undefined }), []);

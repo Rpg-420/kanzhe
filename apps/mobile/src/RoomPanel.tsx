@@ -26,6 +26,8 @@ export interface RoomPanelProps {
   activeRoomId?: string | null;
   activeRoomCode?: string | null;
   partyQueue?: PartyQueueEntry[];
+  /** Live member count pushed over the room WebSocket; falls back to the listed count. */
+  liveMembers?: number | null;
   onToggle: (next: boolean) => void;
   onChangeCode: (code: string) => void;
   onJoin: () => void;
@@ -51,7 +53,7 @@ const REACTION_ICONS: Record<RoomReactionId, IonName> = {
 };
 
 export function RoomPanel({
-  rooms, showRooms, roomCode, activeRoomId, activeRoomCode, partyQueue, onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote,
+  rooms, showRooms, roomCode, activeRoomId, activeRoomCode, partyQueue, liveMembers, onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote,
 }: RoomPanelProps) {
   const { theme } = useAppTheme();
   const { lang, alignStart, m, num, text } = useAppLang();
@@ -240,7 +242,7 @@ export function RoomPanel({
                   </View>
                   <Text style={styles.heroTitle} numberOfLines={1}>{text(activeRoom.title)}</Text>
                   <Text style={styles.heroSub} numberOfLines={1}>
-                    {text(activeRoom.host)} · {num(activeRoom.members)} {m.membersUnit}
+                    {text(activeRoom.host)} · {num(typeof liveMembers === 'number' && liveMembers > 0 ? liveMembers : activeRoom.members)} {m.membersUnit}
                   </Text>
                   {activeRoomCode ? (
                     <View style={styles.codePill}>
