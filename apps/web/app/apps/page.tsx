@@ -11,7 +11,7 @@ const origin = 'https://kanzhe.ir/downloads/';
 const github = 'https://github.com/Rpg-420/kanzhe/releases/tag/';
 const desktop = [
   ['Windows', 'MSI · x64', 'x64_en-US.msi', 3211264],
-  ['macOS', 'DMG · Intel + Apple Silicon', 'universal.dmg', 6665046],
+  ['macOS', 'DMG · Intel + Apple Silicon', 'universal.dmg', 6664653],
   ['Linux', 'AppImage · x64', 'amd64.AppImage', 82999800],
 ] as const;
 const current = { versionName: '0.9.49', versionCode: 122, sizeBytes: 22928564,
@@ -19,7 +19,7 @@ const current = { versionName: '0.9.49', versionCode: 122, sizeBytes: 22928564,
   apkUrlUniversal: origin + 'kanzhe-mobile-122-0.9.49-universal.apk' };
 type Release = typeof current & { notes?: string; aabUrl?: string | null };
 const mb = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
-const installer = (file: string) => `${origin}Radio.Kanzhe_0.1.1_${file}`;
+const installer = (file: string) => `${origin}Radio.Kanzhe_0.1.2_${file}`;
 
 export default function AppsPage() {
   const { locale } = useLocale();
@@ -53,7 +53,7 @@ export default function AppsPage() {
             <p>{fa ? 'نسخهٔ وب را مثل یک اپ به صفحهٔ اصلی اضافه کن.' : 'Add the web player to your home screen.'}</p>
             <a className={styles.primary} href="#webapp"><IconGlobe size={20} />{fa ? 'روش نصب وب‌اپ' : 'Install the web app'}</a>
           </> : <>
-            <p dir="ltr">{pc ? `v0.1.1 · ${pc[1]} · ${mb(pc[3])}` : `v${release.versionName} · ARM64 · ${mb(release.sizeBytes)}`}</p>
+            <p dir="ltr">{pc ? `v0.1.2 · ${pc[1]} · ${mb(pc[3])}` : `v${release.versionName} · ARM64 · ${mb(release.sizeBytes)}`}</p>
             <a className={styles.primary} href={pc ? installer(pc[2]) : release.apkUrl} download><IconDownload size={20} />{fa ? 'دانلود مستقیم' : 'Download'} <bdi>{pc ? pc[1].split(' ')[0] : 'APK'}</bdi></a>
           </>}
           <a className={styles.other} href="#all-apps">{fa ? 'همهٔ نسخه‌ها' : 'All versions'}</a>
@@ -75,11 +75,11 @@ export default function AppsPage() {
           {release.notes && <details><summary>{fa ? 'تغییرات این نسخه' : 'Release notes'}</summary><p dir="auto">{release.notes}</p></details>}
         </section>
         <section>
-          <h2><IconTv size={21} />{fa ? 'کامپیوتر' : 'Desktop'} <small dir="ltr">v0.1.1</small></h2>
+          <h2><IconTv size={21} />{fa ? 'کامپیوتر' : 'Desktop'} <small dir="ltr">v0.1.2</small></h2>
           {desktop.map(([os, format, file, bytes]) => <a key={os} className={styles.row} href={installer(file)} download>
             <span><b>{os}</b><small dir="ltr">{format}</small></span><small dir="ltr">{mb(bytes)}</small><IconDownload size={18} />
           </a>)}
-          <div className={styles.links}><a href={`${github}desktop-v0.1.1`}>{fa ? 'دانلود از گیت‌هاب و بررسی هش' : 'GitHub downloads & checksums'}</a></div>
+          <div className={styles.links}><a href={`${github}desktop-v0.1.2`}>{fa ? 'دانلود از گیت‌هاب و بررسی هش' : 'GitHub downloads & checksums'}</a></div>
         </section>
       </div>
       <section id="webapp" className={styles.web}>
