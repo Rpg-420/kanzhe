@@ -258,7 +258,7 @@ export default function App() {
 
   const {
     rooms, setRooms, showRooms, roomCode, setRoomCode,
-    activeRoomId, partyQueue,
+    activeRoomId, activeRoomCode, partyQueue,
     votePartyItem, joinRoom, createRoom, leaveRoom, reactRoom, toggleRooms,
   } = useRooms({ token, displayName: me?.displayName ?? null, authHeaders, announce: setMsg });
 
@@ -851,6 +851,7 @@ export default function App() {
                 onLeaveRoom={() => { void leaveRoom(); }}
                 onReactRoom={(emoji) => { void reactRoom(emoji); }}
                 activeRoomId={activeRoomId}
+                activeRoomCode={activeRoomCode}
                 onVoteParty={(itemId) => { void votePartyItem(itemId); }}
                 onChangeServer={() => setShowSetup(true)}
                 isAdmin={isAdmin}

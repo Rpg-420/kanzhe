@@ -10,7 +10,7 @@
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "setup": "npm install && npx expo install react-native-web react-dom",
-    "test": "node --import tsx --test tests/accessible-seek.test.ts tests/birthdate-input.test.ts tests/iosNowPlayingContract.test.ts tests/nativeAudio.test.ts tests/native-playback-contract.test.ts tests/native-service-contract.test.ts tests/podcast-queue.test.ts tests/home-focus.test.ts tests/home-layout.test.ts"
+    "test": "node --import tsx --test tests/accessible-seek.test.ts tests/birthdate-input.test.ts tests/iosNowPlayingContract.test.ts tests/nativeAudio.test.ts tests/native-playback-contract.test.ts tests/native-service-contract.test.ts tests/podcast-queue.test.ts tests/home-focus.test.ts tests/home-layout.test.ts tests/offline-storage.test.ts"
   },
   "comment": "Run `npm run setup` once, then `EXPO_PUBLIC_API_URL=http://<LAN-IP>:4001 npm start`.",
   "dependencies": {

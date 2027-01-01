@@ -3,7 +3,7 @@
  * / queue-row styling. All actions remain driven by the parent (real room API).
  */
 import { useMemo, useState, type ComponentProps } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ROOM_REACTIONS, type RoomReactionId } from '@kanzhe/core';
 import { Ionicons } from './ui/Icon';
 import { ActionBtn, CardBox, Pill } from './ui/proto';
@@ -24,6 +24,7 @@ export interface RoomPanelProps {
   showRooms: boolean;
   roomCode: string;
   activeRoomId?: string | null;
+  activeRoomCode?: string | null;
   partyQueue?: PartyQueueEntry[];
   onToggle: (next: boolean) => void;
   onChangeCode: (code: string) => void;
@@ -50,7 +51,7 @@ const REACTION_ICONS: Record<RoomReactionId, IonName> = {
 };
 
 export function RoomPanel({
-  rooms, showRooms, roomCode, activeRoomId, partyQueue, onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote,
+  rooms, showRooms, roomCode, activeRoomId, activeRoomCode, partyQueue, onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote,
 }: RoomPanelProps) {
   const { theme } = useAppTheme();
   const { lang, alignStart, m, num, text } = useAppLang();
@@ -104,6 +105,9 @@ export function RoomPanel({
         liveText: { color: theme.accentText, fontFamily: FONT.bold, fontSize: 9.5 },
         heroTitle: { color: theme.fg, fontFamily: FONT.black, fontSize: 15, marginTop: 4, textAlign: alignStart },
         heroSub: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, marginTop: 2, textAlign: alignStart },
+        codePill: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 4, marginTop: 5, borderRadius: 999, backgroundColor: theme.surfaceElevated, borderWidth: 1, borderColor: theme.border },
+        codeText: { color: theme.fg, fontFamily: FONT.semi, fontSize: 10.5, letterSpacing: 1 },
+        heroActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
         hint: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 16, textAlign: alignStart },
         roomCard: {
           flexDirection: 'row',
@@ -196,6 +200,15 @@ export function RoomPanel({
 
   const activeRoom = activeRoomId ? rooms.find((r) => r.id === activeRoomId) : undefined;
 
+  const shareInvite = async () => {
+    if (!activeRoomCode) return;
+    const link = `https://kanzhe.ir/room?code=${encodeURIComponent(activeRoomCode)}`;
+    await Share.share({
+      title: fa ? 'دعوت به اتاق شنیدن کانژه' : 'Join my Kanzhe listening room',
+      message: fa ? `بیا با هم موسیقی گوش کنیم: ${link}` : `Let's listen together on Kanzhe: ${link}`,
+    }).catch(() => undefined);
+  };
+
   return (
     <View style={styles.wrap}>
       <Pressable
@@ -229,11 +242,22 @@ export function RoomPanel({
                   <Text style={styles.heroSub} numberOfLines={1}>
                     {text(activeRoom.host)} · {num(activeRoom.members)} {m.membersUnit}
                   </Text>
+                  {activeRoomCode ? (
+                    <View style={styles.codePill}>
+                      <Ionicons name="key-outline" size={11} color={theme.accentText} />
+                      <Text style={styles.codeText}>{activeRoomCode}</Text>
+                    </View>
+                  ) : null}
                 </View>
               </View>
-              {onLeave ? (
-                <ActionBtn variant="ghost" small icon="log-out-outline" label={m.leaveRoom} onPress={onLeave} style={{ alignSelf: 'flex-start' }} />
-              ) : null}
+              <View style={styles.heroActions}>
+                {activeRoomCode ? (
+                  <ActionBtn variant="accent" small icon="share-outline" label={fa ? 'دعوت دوستان' : 'Invite friends'} onPress={() => { void shareInvite(); }} />
+                ) : null}
+                {onLeave ? (
+                  <ActionBtn variant="ghost" small icon="log-out-outline" label={m.leaveRoom} onPress={onLeave} />
+                ) : null}
+              </View>
             </View>
           ) : (
             <Text style={styles.hint}>{m.roomHint}</Text>

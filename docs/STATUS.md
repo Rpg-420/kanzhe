@@ -10,7 +10,7 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 9     |
-| Test files         | 198   |
+| Test files         | 201   |
 | API routes         | 485   |
 | Route source files | 86    |
 | Migrations         | 53    |
@@ -26,8 +26,8 @@ From the root `package.json` `workspaces` globs.
 | Path                     | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                                     |
 | ------------------------ | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | ------------------------------------------------------------------------------------------- |
 | `apps/api`               | `@kanzhe/api`           | 0.1.0   | yes  | yes    | yes        | 136        | `build`, `dev`, `restore`, `secrets:seal`, `start`, `test`, `test:integration`, `typecheck` |
-| `apps/desktop`           | `@kanzhe/desktop`       | 0.1.1   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                                 |
-| `apps/mobile`            | `@kanzhe/mobile`        | 0.1.0   | yes  | yes    | no         | 7          | `android`, `ios`, `setup`, `start`, `test`, `typecheck`                                     |
+| `apps/desktop`           | `@kanzhe/desktop`       | 0.1.2   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                                 |
+| `apps/mobile`            | `@kanzhe/mobile`        | 0.1.0   | yes  | yes    | no         | 10         | `android`, `ios`, `setup`, `start`, `test`, `typecheck`                                     |
 | `apps/web`               | `@kanzhe/web`           | 0.1.0   | no   | yes    | yes        | 7          | `build`, `dev`, `start`, `test`, `typecheck`                                                |
 | `packages/api-types`     | `@kanzhe/api-types`     | 0.1.0   | yes  | no     | no         | 0          | `build`, `generate`, `typecheck`                                                            |
 | `packages/core`          | `@kanzhe/core`          | 0.1.0   | yes  | yes    | no         | 19         | `build`, `test`, `typecheck`                                                                |
@@ -38,13 +38,13 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `198` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `201` file(s) in total, including Playwright E2E specs.
 
 | Workspace                | Test files |
 | ------------------------ | ---------- |
 | `apps/api`               | 136        |
 | `apps/desktop`           | 3          |
-| `apps/mobile`            | 7          |
+| `apps/mobile`            | 10         |
 | `apps/web`               | 7          |
 | `packages/api-types`     | 0          |
 | `packages/core`          | 19         |
@@ -202,14 +202,17 @@ test-output directories. Listed, not executed — `198` file(s) in total, includ
 
 </details>
 
-<details><summary><code>apps/mobile</code> — 7 file(s)</summary>
+<details><summary><code>apps/mobile</code> — 10 file(s)</summary>
 
 - apps/mobile/tests/accessible-seek.test.ts
 - apps/mobile/tests/birthdate-input.test.ts
+- apps/mobile/tests/home-focus.test.ts
+- apps/mobile/tests/home-layout.test.ts
 - apps/mobile/tests/iosNowPlayingContract.test.ts
 - apps/mobile/tests/native-playback-contract.test.ts
 - apps/mobile/tests/native-service-contract.test.ts
 - apps/mobile/tests/nativeAudio.test.ts
+- apps/mobile/tests/offline-storage.test.ts
 - apps/mobile/tests/podcast-queue.test.ts
 
 </details>

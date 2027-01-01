@@ -23,6 +23,7 @@ export interface Rooms {
   roomCode: string;
   setRoomCode: (code: string) => void;
   activeRoomId: string | null;
+  activeRoomCode: string | null;
   setActiveRoomId: (id: string | null) => void;
   partyQueue: PartyQueueEntry[];
   loadRooms: () => Promise<void>;
@@ -40,6 +41,7 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
   const [showRooms, setShowRooms] = useState(false);
   const [roomCode, setRoomCode] = useState('');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [partyQueue, setPartyQueue] = useState<PartyQueueEntry[]>([]);
   // Responses and timers from a previous login or server must not write into
   // the new session's rooms/queue or report the new account as logged out.
@@ -72,10 +74,12 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
       if (res.ok) {
         const data = (await res.json()) as {
           room?: {
+            code?: string;
             queue?: Array<{ id: string; votes?: number; track?: { title?: string; artistName?: string } }>;
           };
         };
         if (tokenRef.current !== startedToken || request !== queueRequest.current) return;
+        setActiveRoomCode(data.room?.code ?? null);
         setPartyQueue(
           (data.room?.queue ?? []).map((item) => ({
             id: item.id,
@@ -113,10 +117,11 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
       });
       if (tokenRef.current !== startedToken) return;
       if (!res.ok) { announce(MOBILE_STRINGS.roomJoinFailed); return; }
-      const joined = (await res.json()) as { room?: { id?: string } };
+      const joined = (await res.json()) as { room?: { id?: string; code?: string } };
       if (tokenRef.current !== startedToken) return;
       if (joined.room?.id) {
         setActiveRoomId(joined.room.id);
+        if (joined.room.code) setActiveRoomCode(joined.room.code);
         void loadPartyQueue(joined.room.id);
       }
       announce(MOBILE_STRINGS.roomJoined);
@@ -142,6 +147,7 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
       if (tokenRef.current !== startedToken) return;
       if (d.room?.id) {
         setActiveRoomId(d.room.id);
+        setActiveRoomCode(d.room.code ?? null);
         void loadPartyQueue(d.room.id);
       }
       announce(d.room?.code ? `اتاق ساخته شد (کد: ${d.room.code})` : 'اتاق ساخته شد');
@@ -160,6 +166,7 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
     }).catch(() => undefined);
     if (tokenRef.current !== startedToken) return;
     setActiveRoomId(null);
+    setActiveRoomCode(null);
     setPartyQueue([]);
     announce('از اتاق خارج شدی');
     void loadRooms();
@@ -189,7 +196,7 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
 
   return {
     rooms, setRooms, showRooms, setShowRooms, roomCode, setRoomCode,
-    activeRoomId, setActiveRoomId, partyQueue,
+    activeRoomId, activeRoomCode, setActiveRoomId, partyQueue,
     loadRooms, loadPartyQueue, votePartyItem, joinRoom, createRoom,
     leaveRoom, reactRoom, toggleRooms,
   };

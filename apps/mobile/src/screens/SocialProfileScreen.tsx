@@ -122,6 +122,7 @@ export interface SocialProfileScreenProps {
   onLeaveRoom?: () => void;
   onReactRoom?: (emoji: string) => void;
   activeRoomId?: string | null;
+  activeRoomCode?: string | null;
   onVoteParty: (itemId: string) => void;
   onChangeServer: () => void;
   isAdmin?: boolean;
@@ -168,6 +169,7 @@ export function SocialProfileScreen({
   onLeaveRoom,
   onReactRoom,
   activeRoomId,
+  activeRoomCode,
   onVoteParty,
   onChangeServer,
   isAdmin,
@@ -521,6 +523,7 @@ export function SocialProfileScreen({
                   showRooms={showRooms}
                   roomCode={roomCode}
                   activeRoomId={activeRoomId}
+                  activeRoomCode={activeRoomCode}
                   partyQueue={partyQueue}
                   onToggle={onToggleRooms}
                   onChangeCode={onChangeRoomCode}

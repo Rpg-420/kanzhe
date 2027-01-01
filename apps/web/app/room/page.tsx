@@ -100,6 +100,7 @@ export default function RoomPage() {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [reactions, setReactions] = useState<Array<{ id: string; emoji: string; userName: string }>>([]);
   const [draft, setDraft] = useState('');
+  const [joinCode, setJoinCode] = useState('');
   const [meId, setMeId] = useState<string | null>(null);
   const meIdRef = useRef<string | null>(null);
   meIdRef.current = meId;
@@ -151,6 +152,11 @@ export default function RoomPage() {
   }, []);
 
   // Only used to align our own chat bubbles.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('code');
+    if (code) setJoinCode(code.trim().toUpperCase());
+  }, []);
+
   useEffect(() => {
     if (!token) { setMeId(null); return; }
     fetch(`${API}/api/v1/auth/me`, { headers: H() })
@@ -463,7 +469,7 @@ export default function RoomPage() {
             <input name="title" aria-label={tr('createRoomTitle')} placeholder={tr('roomNamePlaceholder')} style={input} />
             <button style={btn}>{tr('createRoomAction')}</button>
           </form>
-          <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms/join', { code: new FormData(e.currentTarget).get('code') }); }} style={card} className="jm-karaoke-focus-ring">
+          <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms/join', { code: joinCode.trim() }); }} style={card} className="jm-karaoke-focus-ring">
             <b>{tr('joinRoomTitle')}</b>
             <input
               name="code"
@@ -471,6 +477,8 @@ export default function RoomPage() {
               placeholder={tr('roomCodePlaceholder')}
               autoComplete="off"
               autoCapitalize="characters"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
               style={input}
             />
             <button style={btn}>{tr('joinRoomAction')}</button>
@@ -485,6 +493,21 @@ export default function RoomPage() {
               <div>
                 <b style={{ fontSize: 18 }}>{state.room.title}</b>
                 <span className="jm-filter-pill">{state.room.code}</span>
+                <button
+                  type="button"
+                  style={{ ...btnGhost, marginInlineStart: 8 }}
+                  onClick={async () => {
+                    const link = `${window.location.origin}/room?code=${encodeURIComponent(state.room?.code ?? '')}`;
+                    try {
+                      await navigator.clipboard.writeText(link);
+                      setMsg(locale === 'fa' ? 'لینک دعوت کپی شد.' : 'Invite link copied.');
+                    } catch {
+                      setMsg(link);
+                    }
+                  }}
+                >
+                  {locale === 'fa' ? 'کپی لینک دعوت' : 'Copy invite link'}
+                </button>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 {canAdvance && <button style={btn} onClick={() => api('/api/v1/rooms/next')}>{tr('next')}</button>}

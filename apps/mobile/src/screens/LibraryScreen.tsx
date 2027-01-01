@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import * as FileSystem from 'expo-file-system';
 import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { EngineTrack, Track } from '@kanzhe/core';
@@ -14,6 +15,7 @@ import {
 import { inputTextStyle, useAppLang } from '../i18n';
 import { OfflinePanel } from '../OfflinePanel';
 import { getAppSettings } from '../settings-store';
+import { splitStorage, storageRatio, sumOfflineBytes } from '../offline-storage';
 import { useAppTheme, type Theme } from '../theme';
 import { EmptyState, Skeleton } from '../ui';
 import {
@@ -250,6 +252,8 @@ export function LibraryScreen({
   const [importUrl, setImportUrl] = useState('');
   const [importingUrl, setImportingUrl] = useState(false);
   const [directFiles, setDirectFiles] = useState<DirectDownloadEntry[]>([]);
+  const [pinBytes, setPinBytes] = useState(0);
+  const [freeBytes, setFreeBytes] = useState<number | null>(null);
   // O(1) membership instead of `likedIds.includes` per row on every render.
   const likedSet = useMemo(() => new Set(likedIds), [likedIds]);
   const likedTracks = useMemo(() => {
@@ -310,6 +314,24 @@ export function LibraryScreen({
   useEffect(() => {
     void listDirectDownloads().then(setDirectFiles);
   }, []);
+
+  // Pinned tracks are real files in the documents directory. Measure them too
+  // instead of reporting only direct downloads as if pins were free.
+  useEffect(() => {
+    let active = true;
+    void Promise.all(pins.map(async (pin) => {
+      try {
+        const info = await FileSystem.getInfoAsync(pin.uri);
+        return info.exists && 'size' in info && typeof info.size === 'number' ? info.size : 0;
+      } catch { return 0; }
+    })).then((sizes) => {
+      if (active) setPinBytes(sizes.reduce((sum, value) => sum + value, 0));
+    });
+    void FileSystem.getFreeDiskStorageAsync().then((free) => {
+      if (active) setFreeBytes(free);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [pins, sub]);
 
   useEffect(() => {
     if (sub === 'offline') {
@@ -401,9 +423,11 @@ export function LibraryScreen({
     for (const f of directFiles) rows.push({ kind: 'download', key: f.uri, file: f });
   }
 
-  const offlineBytes = directFiles.reduce((acc, f) => acc + f.sizeBytes, 0);
-  const offlineMb = offlineBytes / (1024 * 1024);
-  const storagePct = Math.min(100, (offlineMb / 4096) * 100);
+  const offlineBytes = sumOfflineBytes(directFiles.map((f) => f.sizeBytes), pinBytes);
+  const usedSize = splitStorage(offlineBytes);
+  const freeSize = freeBytes === null ? null : splitStorage(freeBytes);
+  const storagePct = storageRatio(offlineBytes, freeBytes);
+  const sizeUnit = (unit: string) => (lang === 'fa' ? ({ B: 'بایت', KB: 'کیلوبایت', MB: 'مگابایت', GB: 'گیگابایت' }[unit] ?? unit) : unit);
 
   const renderItem = ({ item, index }: { item: LibraryRow; index: number }) => {
     switch (item.kind) {
@@ -727,10 +751,11 @@ export function LibraryScreen({
           <View style={styles.storageCard}>
             <View>
               <Text style={[styles.storageBig, { textAlign: alignStart }]}>
-                {num(offlineMb.toFixed(1))} {lang === 'fa' ? 'مگابایت' : 'MB'}
+                {num(String(usedSize.value))} {sizeUnit(usedSize.unit)}
               </Text>
               <Text style={[styles.storageSub, { textAlign: alignStart }]}>
-                {lang === 'fa' ? 'از ۴ گیگابایت حافظهٔ آفلاین' : 'of 4 GB offline storage'}
+                {lang === 'fa' ? 'آفلاین واقعی روی این دستگاه' : 'actual offline data on this device'}
+                {freeSize ? ` · ${lang === 'fa' ? 'فضای آزاد' : 'free'}: ${num(String(freeSize.value))} ${sizeUnit(freeSize.unit)}` : ''}
               </Text>
             </View>
             <View style={styles.barTrack}>
@@ -743,15 +768,28 @@ export function LibraryScreen({
               </Text>
               {directFiles.length > 0 ? (
                 <ActionBtn
-                  label={lang === 'fa' ? 'پاک کردن همه' : 'Clear all'}
+                  label={lang === 'fa' ? 'پاک کردن فایل‌ها' : 'Clear files'}
                   variant="text"
                   small
                   onPress={() => {
-                    void Promise.all(directFiles.map((f) => deleteDirectDownload(f.uri))).then(() =>
-                      listDirectDownloads().then(setDirectFiles),
+                    Alert.alert(
+                      lang === 'fa' ? 'پاک کردن فایل‌های دانلودشده' : 'Clear downloaded files',
+                      lang === 'fa' ? 'همه فایل‌های دانلود مستقیم حذف شوند؟ پین‌های آفلاین جدا می‌مانند.' : 'Delete every direct download? Offline pins stay untouched.',
+                      [
+                        { text: lang === 'fa' ? 'انصراف' : 'Cancel', style: 'cancel' },
+                        {
+                          text: lang === 'fa' ? 'پاک کن' : 'Delete',
+                          style: 'destructive',
+                          onPress: () => {
+                            void Promise.all(directFiles.map((f) => deleteDirectDownload(f.uri))).then(() =>
+                              listDirectDownloads().then(setDirectFiles),
+                            );
+                          },
+                        },
+                      ],
                     );
                   }}
-                  accessibilityLabel={lang === 'fa' ? 'پاک کردن همه' : 'Clear all'}
+                  accessibilityLabel={lang === 'fa' ? 'پاک کردن فایل‌های دانلودشده' : 'Clear downloaded files'}
                 />
               ) : null}
             </View>
